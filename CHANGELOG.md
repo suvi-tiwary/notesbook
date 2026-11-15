@@ -6,6 +6,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `RAGOutputAdapter` and `RAGEvaluationPipeline`: modular, OOP classes in `rag_titan.evaluation` to evaluate custom RAG outputs against a golden dataset file, automatically separating chunk IDs from answer text and computing scores without `N/A`.
+- CLI: `rag-titan evaluate --dataset golden.json --rag-output outputs.json` to directly evaluate dataset and output files.
+
 ## [0.8.5] - 2026-11-13
 
 ### Added

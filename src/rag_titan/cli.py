@@ -75,6 +75,8 @@ def add_data_options(evaluate):
     """Options of `rag-titan evaluate --input`: score the logged data of any RAG system."""
     evaluate.add_argument("--input", help="JSON data file with chunks, queries and gold labels "
                                           "(instead of --files and --questions)")
+    evaluate.add_argument("--dataset", help="golden dataset file with questions and gold labels")
+    evaluate.add_argument("--rag-output", help="RAG outputs JSON file to compare against --dataset")
     evaluate.add_argument("--output", default="rag_report.json",
                           help="where to save the JSON report (a .md report is saved next to it)")
     evaluate.add_argument("--baseline", help="an earlier JSON report, to list what got worse")
@@ -121,9 +123,12 @@ def run_evaluate(args):
     if args.input:
         run_evaluate_data(args)
         return
+    if args.dataset and args.rag_output:
+        run_evaluate_pair(args)
+        return
     if not args.files or not args.questions:
         raise SystemExit("rag-titan evaluate: give --input data.json, "
-                         "or --files and --questions")
+                         "--dataset and --rag-output, or --files and --questions")
     questions = load_questions(args.questions)
 
     if args.retrieval_only:
@@ -151,6 +156,33 @@ def run_evaluate_data(args):
     print(summary_text(report))
 
     if args.fail_on_regression and report["regressions"]:
+        raise SystemExit(1)
+
+
+def run_evaluate_pair(args):
+    """Evaluate a golden dataset file against a RAG output file."""
+    from rag_titan.evaluation import RAGEvaluationPipeline
+    from rag_titan.evaluation.reports.manager import ReportManager
+    if args.fail_on_regression and not args.baseline:
+        raise SystemExit("rag-titan evaluate: --fail-on-regression needs --baseline")
+
+    pipeline = RAGEvaluationPipeline(k=args.k)
+    report = pipeline.evaluate_files(
+        dataset_path=args.dataset,
+        output_path=args.rag_output,
+        report_output=args.output,
+        documents=args.files,
+        require_validated=False,
+    )
+    if args.baseline:
+        manager = ReportManager()
+        report["regressions"] = manager.regressions(report, manager.load_json(args.baseline))
+        manager.save_json(report, args.output)
+
+    print(f"Reports saved: {args.output} and {Path(args.output).with_suffix('.md')}")
+    print(summary_text(report))
+
+    if args.fail_on_regression and report.get("regressions"):
         raise SystemExit(1)
 
 
