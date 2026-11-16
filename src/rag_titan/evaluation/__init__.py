@@ -21,6 +21,7 @@ from rag_titan.evaluation.metrics import (
     recall_at_k,
     reciprocal_rank,
 )
+from rag_titan.evaluation.pipeline import RAGEvaluationPipeline, RAGOutputAdapter
 from rag_titan.evaluation.profiling import profile_documents
 from rag_titan.evaluation.questions import as_questions, check_questions, load_questions
 from rag_titan.evaluation.rag_evaluator import RAGEvaluator
@@ -44,7 +45,9 @@ __all__ = [
     "EmbeddingEvaluator",
     "EndToEndEvaluator",
     "GenerationEvaluator",
+    "RAGEvaluationPipeline",
     "RAGEvaluator",
+    "RAGOutputAdapter",
     "ReportManager",
     "RerankingEvaluator",
     "RetrievalEvaluator",

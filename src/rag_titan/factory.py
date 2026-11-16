@@ -7,22 +7,13 @@ Adding a new provider or strategy:
     3. change the setting in .env (or pass it in `get_settings()`)
 """
 
-from rag_titan.chunking.fixed_size import (
-    CharacterChunker,
-    RecursiveChunker,
-    TokenChunker,
-    WordChunker,
-)
-from rag_titan.chunking.structure_aware import (
-    HeadingChunker,
-    PageChunker,
-    ParagraphChunker,
-    SentenceChunker,
-)
+from rag_titan.chunking.fixed_size import CharacterChunker, RecursiveChunker, TokenChunker, WordChunker
+from rag_titan.chunking.structure_aware import HeadingChunker, PageChunker, ParagraphChunker, SentenceChunker
 from rag_titan.embeddings.hash_embedder import HashEmbedder
 from rag_titan.embeddings.ollama_embedder import OllamaEmbedder
+from rag_titan.embeddings.openai_embedder import OpenAIEmbedder
 from rag_titan.generation.grounded_generator import GroundedGenerator
-from rag_titan.llm.ollama_llm import OllamaLLM
+from rag_titan.llm import AnthropicLLM, GroqLLM, OllamaLLM, OpenAILLM
 from rag_titan.pipelines.indexing_pipeline import IndexingPipeline
 from rag_titan.rag_types.adaptive.adaptive_rag import AdaptiveRAG
 from rag_titan.rag_types.simple_rag import SimpleRAG
@@ -38,15 +29,34 @@ RAG_TYPES = ["simple", "adaptive"]
 CHUNKERS = ["word", "character", "token", "recursive", "sentence", "paragraph", "heading", "page"]
 
 
+LLM_PROVIDERS = ["ollama", "openai", "groq", "anthropic"]
+DEFAULT_LLM_MODELS = {"ollama": "gemma3:4b", "openai": "gpt-4o-mini",
+                      "groq": "llama-3.3-70b-versatile", "anthropic": "claude-3-5-haiku-20241022"}
+
+EMBED_PROVIDERS = ["ollama", "hash", "openai"]
+DEFAULT_EMBED_MODELS = {"ollama": "nomic-embed-text", "openai": "text-embedding-3-small"}
+
+
 def build_llm(settings, model=None, think=False):
     """Create the chat model named in settings["llm_provider"]."""
-    name = settings["llm_provider"]
-    model = model or settings["llm_model"]
+    name = (settings.get("llm_provider") or "ollama").lower()
+    model = model or settings.get("llm_model")
+    if model in (None, "gemma3:4b"):
+        model = DEFAULT_LLM_MODELS.get(name, model)
 
     if name == "ollama":
-        return OllamaLLM(model, host=settings["ollama_host"], think=think)
+        return OllamaLLM(model or "gemma3:4b", host=settings.get("ollama_host"), think=think)
+    if name == "openai":
+        return OpenAILLM(model=model, api_key=settings.get("openai_api_key"),
+                         base_url=settings.get("openai_base_url", "https://api.openai.com/v1"))
+    if name == "groq":
+        return GroqLLM(model=model, api_key=settings.get("groq_api_key"),
+                       base_url=settings.get("groq_base_url", "https://api.groq.com/openai/v1"))
+    if name == "anthropic":
+        return AnthropicLLM(model=model, api_key=settings.get("anthropic_api_key"),
+                            base_url=settings.get("anthropic_base_url", "https://api.anthropic.com/v1"))
 
-    raise ValueError(f"Unknown LLM provider: {name}")
+    raise ValueError(f"Unknown LLM provider: {name}. Choose from: {', '.join(LLM_PROVIDERS)}")
 
 
 def build_agent_llm(settings):
@@ -56,15 +66,21 @@ def build_agent_llm(settings):
 
 def build_embedder(settings):
     """Create the embedding model named in settings["embed_provider"]."""
-    name = settings["embed_provider"]
+    name = (settings.get("embed_provider") or "ollama").lower()
+    model = settings.get("embed_model")
+    if model in (None, "nomic-embed-text"):
+        model = DEFAULT_EMBED_MODELS.get(name, model)
 
     if name == "ollama":
-        return OllamaEmbedder(settings["embed_model"], host=settings["ollama_host"])
-
+        return OllamaEmbedder(model or "nomic-embed-text", host=settings.get("ollama_host"))
     if name == "hash":
         return HashEmbedder()
+    if name == "openai":
+        return OpenAIEmbedder(model=model or "text-embedding-3-small",
+                              api_key=settings.get("openai_api_key"),
+                              base_url=settings.get("openai_base_url", "https://api.openai.com/v1"))
 
-    raise ValueError(f"Unknown embedding provider: {name}")
+    raise ValueError(f"Unknown embedding provider: {name}. Choose from: {', '.join(EMBED_PROVIDERS)}")
 
 
 def build_chunker(settings):

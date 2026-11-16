@@ -73,6 +73,14 @@ def get_settings(overrides=None):
         "llm_model": os.getenv("LLM_MODEL", "gemma3:4b"),
         "ollama_host": os.getenv("OLLAMA_HOST", "http://localhost:11434"),
 
+        # Cloud LLM providers
+        "openai_api_key": os.getenv("OPENAI_API_KEY"),
+        "openai_base_url": os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+        "groq_api_key": os.getenv("GROQ_API_KEY"),
+        "groq_base_url": os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
+        "anthropic_api_key": os.getenv("ANTHROPIC_API_KEY"),
+        "anthropic_base_url": os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
+
         # LLM used by agents (needs tool-calling support)
         "agent_model": os.getenv("AGENT_MODEL", "qwen3:4b"),
         "agent_think": _get_bool("AGENT_THINK", True),

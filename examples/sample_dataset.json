@@ -1,0 +1,32 @@
+[
+  {
+    "id": "q1",
+    "question": "How many days of annual leave do employees get?",
+    "expected_answer": "Employees get 25 days of annual leave.",
+    "expected_chunk_ids": [
+      "c1"
+    ],
+    "expected_evidence": [
+      "Employees get 25 days of annual leave."
+    ],
+    "required_facts": [
+      "25 days"
+    ],
+    "validated": true
+  },
+  {
+    "id": "q2",
+    "question": "How many days of sick pay are fully paid?",
+    "expected_answer": "Sick pay is full salary for 10 days.",
+    "expected_chunk_ids": [
+      "c2"
+    ],
+    "expected_evidence": [
+      "Sick pay is full salary for 10 days."
+    ],
+    "required_facts": [
+      "10 days"
+    ],
+    "validated": true
+  }
+]
