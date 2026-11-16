@@ -7,6 +7,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Cloud LLM integrations: `OpenAILLM`, `GroqLLM`, `AnthropicLLM`, and `OpenAICompatibleLLM` in `rag_titan.llm`, built with zero third-party dependencies using standard library HTTP.
+- Cloud Embeddings: `OpenAIEmbedder` in `rag_titan.embeddings` (e.g. `text-embedding-3-small`).
+- Factory & Config: select providers dynamically via `LLM_PROVIDER=openai|groq|anthropic|ollama` and `EMBED_PROVIDER=openai|ollama|hash`.
 - `RAGOutputAdapter` and `RAGEvaluationPipeline`: modular, OOP classes in `rag_titan.evaluation` to evaluate custom RAG outputs against a golden dataset file, automatically separating chunk IDs from answer text and computing scores without `N/A`.
 - CLI: `rag-titan evaluate --dataset golden.json --rag-output outputs.json` to directly evaluate dataset and output files.
 
