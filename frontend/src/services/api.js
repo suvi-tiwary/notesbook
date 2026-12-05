@@ -25,7 +25,11 @@ export const api = {
     request('/notebooks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        name: payload.name,
+        semester: payload.semester || 'Sem 5',
+        subject: payload.subject || payload.name,
+      }),
     }),
 
   deleteNotebook: (id) => request(`/notebooks/${id}`, { method: 'DELETE' }),
@@ -80,40 +84,19 @@ export const api = {
       body: JSON.stringify({ markdown_notes }),
     }),
 
-  exportMkdocs: (notebookId) => request(`/notebooks/${notebookId}/export/mkdocs`),
+  generateTopic: (topicId, model) => {
+    const q = model ? `?model=${encodeURIComponent(model)}` : ''
+    return request(`/topics/${topicId}/generate${q}`, { method: 'POST' })
+  },
 
-  async streamTopicNotes(topicId, { mode = 'easy', model, onEvent }) {
-    const params = new URLSearchParams({ mode })
+  buildDocs: (notebookId, { unitId = null, force = false, model } = {}) => {
+    const params = new URLSearchParams()
+    if (unitId !== null) params.set('unit_id', String(unitId))
+    if (force) params.set('force', 'true')
     if (model) params.set('model', model)
-    const res = await fetch(`${API_BASE}/topics/${topicId}/stream?${params.toString()}`, {
+    const q = params.toString()
+    return request(`/notebooks/${notebookId}/build-docs${q ? `?${q}` : ''}`, {
       method: 'POST',
     })
-    if (!res.ok || !res.body) {
-      throw new Error(`Streaming failed (${res.status})`)
-    }
-
-    const reader = res.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n\n')
-      buffer = lines.pop() || ''
-
-      for (const block of lines) {
-        for (const line of block.split('\n')) {
-          if (!line.startsWith('data: ')) continue
-          try {
-            const payload = JSON.parse(line.slice(6))
-            onEvent(payload)
-          } catch {
-            // ignore malformed sse chunk
-          }
-        }
-      }
-    }
   },
 }
