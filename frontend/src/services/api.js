@@ -8,7 +8,7 @@ async function request(path, options = {}) {
       const data = await res.json()
       if (data?.detail) detail = data.detail
     } catch {
-      // ignore non-json error body
+      // ignore non-json error
     }
     throw new Error(detail)
   }
@@ -16,136 +16,104 @@ async function request(path, options = {}) {
 }
 
 export const api = {
-  health: () => request('/health'),
+  health: (model) =>
+    request(model ? `/health?model=${encodeURIComponent(model)}` : '/health'),
 
-  // Notebooks
   listNotebooks: () => request('/notebooks'),
+
   createNotebook: (payload) =>
     request('/notebooks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-  getNotebook: (id) => request(`/notebooks/${id}`),
-  updateNotebook: (id, payload) =>
-    request(`/notebooks/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
-  exportMkdocs: (id) => request(`/notebooks/${id}/export/mkdocs`),
-  deleteNotebook: (id) =>
-    request(`/notebooks/${id}`, {
-      method: 'DELETE',
-    }),
 
-  // Syllabus
-  uploadSyllabus: (notebookId, file, defaultSubject = 'Database Management System') => {
+  deleteNotebook: (id) => request(`/notebooks/${id}`, { method: 'DELETE' }),
+
+  uploadSyllabus: (notebookId, file, model) => {
     const form = new FormData()
     form.append('file', file)
-    return request(
-      `/notebooks/${notebookId}/syllabus/upload?default_subject=${encodeURIComponent(defaultSubject)}`,
-      { method: 'POST', body: form },
-    )
+    const q = model ? `?model=${encodeURIComponent(model)}` : ''
+    return request(`/notebooks/${notebookId}/syllabus/upload${q}`, {
+      method: 'POST',
+      body: form,
+    })
   },
+
   loadSampleSyllabus: (notebookId) =>
     request(`/notebooks/${notebookId}/syllabus/sample`, { method: 'POST' }),
-  createManualSyllabus: (notebookId, payload) =>
+
+  manualSyllabus: (notebookId, payload) =>
     request(`/notebooks/${notebookId}/syllabus/manual`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-  regenerateSyllabus: (notebookId) =>
-    request(`/notebooks/${notebookId}/syllabus/regenerate`, { method: 'POST' }),
 
-  // Hierarchy edits
-  addSubject: (notebookId, title) =>
-    request(`/notebooks/${notebookId}/subjects`, {
+  addUnit: (notebookId, title) =>
+    request(`/notebooks/${notebookId}/units`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title }),
     }),
-  addUnit: (notebookId, subjectId, title) =>
-    request(`/notebooks/${notebookId}/subjects/${subjectId}/units`, {
+
+  addTopic: (unitId, title) =>
+    request(`/units/${unitId}/topics`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title }),
     }),
-  addTopic: (notebookId, unitId, title) =>
-    request(`/notebooks/${notebookId}/units/${unitId}/topics`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title }),
-    }),
-  renameTopic: (notebookId, topicId, title) =>
-    request(`/notebooks/${notebookId}/topics/${topicId}`, {
+
+  renameTopic: (topicId, title) =>
+    request(`/topics/${topicId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title }),
     }),
-  deleteTopic: (notebookId, topicId) =>
-    request(`/notebooks/${notebookId}/topics/${topicId}`, { method: 'DELETE' }),
-  deleteUnit: (notebookId, unitId) =>
-    request(`/notebooks/${notebookId}/units/${unitId}`, { method: 'DELETE' }),
 
-  // Notes generation & section editing
-  generateNotes: (notebookId, topicId) =>
-    request(`/notebooks/${notebookId}/topics/${topicId}/notes/generate`, {
-      method: 'POST',
-    }),
-  saveNotes: (notebookId, topicId, sections) =>
-    request(`/notebooks/${notebookId}/topics/${topicId}/notes`, {
+  deleteTopic: (topicId) => request(`/topics/${topicId}`, { method: 'DELETE' }),
+
+  saveTopicNotes: (topicId, markdown_notes) =>
+    request(`/topics/${topicId}/notes`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sections }),
-    }),
-  regenerateSection: (notebookId, topicId, sectionKey, action) =>
-    request(
-      `/notebooks/${notebookId}/topics/${topicId}/notes/sections/${sectionKey}/regenerate`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
-      },
-    ),
-
-  // Practice & Revision
-  generatePractice: (notebookId, topicId) =>
-    request(`/notebooks/${notebookId}/topics/${topicId}/practice/generate`, {
-      method: 'POST',
-    }),
-  generateRevision: (notebookId, topicId) =>
-    request(`/notebooks/${notebookId}/topics/${topicId}/revision/generate`, {
-      method: 'POST',
+      body: JSON.stringify({ markdown_notes }),
     }),
 
-  // PYQs
-  uploadPyqs: (notebookId, file) => {
-    const form = new FormData()
-    form.append('file', file)
-    return request(`/notebooks/${notebookId}/pyqs/upload`, {
+  exportMkdocs: (notebookId) => request(`/notebooks/${notebookId}/export/mkdocs`),
+
+  async streamTopicNotes(topicId, { mode = 'easy', model, onEvent }) {
+    const params = new URLSearchParams({ mode })
+    if (model) params.set('model', model)
+    const res = await fetch(`${API_BASE}/topics/${topicId}/stream?${params.toString()}`, {
       method: 'POST',
-      body: form,
     })
-  },
-  addPyqManual: (notebookId, payload) =>
-    request(`/notebooks/${notebookId}/pyqs`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
-  solvePyq: (pyqId) =>
-    request(`/pyqs/${pyqId}/solve`, { method: 'POST' }),
+    if (!res.ok || !res.body) {
+      throw new Error(`Streaming failed (${res.status})`)
+    }
 
-  // Search, Activity & Settings
-  search: (q) => request(`/search?q=${encodeURIComponent(q)}`),
-  getActivity: () => request('/activity'),
-  getLlmSettings: () => request('/settings/llm'),
-  updateLlmSettings: (payload) =>
-    request('/settings/llm', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n\n')
+      buffer = lines.pop() || ''
+
+      for (const block of lines) {
+        for (const line of block.split('\n')) {
+          if (!line.startsWith('data: ')) continue
+          try {
+            const payload = JSON.parse(line.slice(6))
+            onEvent(payload)
+          } catch {
+            // ignore malformed sse chunk
+          }
+        }
+      }
+    }
+  },
 }

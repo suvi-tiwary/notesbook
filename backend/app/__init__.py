@@ -1,1 +1,1 @@
-"""Notebook FastAPI backend package."""
+"""Minimal Notebook backend."""

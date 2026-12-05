@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { slugifyHeading } from '../services/markdownUtils'
 
 function renderInline(text) {
   const tokens = []
@@ -21,7 +22,7 @@ function renderInline(text) {
       tokens.push(
         <code
           key={match.index}
-          className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[0.85em] text-indigo-800"
+          className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[0.85em] text-indigo-700"
         >
           {token.slice(1, -1)}
         </code>,
@@ -73,18 +74,18 @@ function MermaidDiagramBlock({ code }) {
   const edges = parseFlowNodes(code)
 
   return (
-    <div className="my-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+    <div className="my-4 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-700">
           <span className="h-2 w-2 rounded-full bg-indigo-600" />
-          Mermaid Diagram ({firstLine})
+          Diagram ({firstLine})
         </span>
         <button
           type="button"
           onClick={() => setShowSource((v) => !v)}
           className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50"
         >
-          {showSource ? 'Visual Preview' : 'View Mermaid Code'}
+          {showSource ? 'Visual Preview' : 'Mermaid Source'}
         </button>
       </div>
 
@@ -101,9 +102,7 @@ function MermaidDiagramBlock({ code }) {
           {edges.map((edge, idx) => (
             <div
               key={`${edge.from}-${edge.to}-${idx}`}
-              className={`flex items-center gap-2 ${
-                isVertical ? 'flex-col' : 'flex-row'
-              }`}
+              className={`flex items-center gap-2 ${isVertical ? 'flex-col' : 'flex-row'}`}
             >
               <div className="rounded-lg border border-indigo-200 bg-white px-3 py-2 text-center text-xs font-semibold text-stone-800 shadow-2xs">
                 {edge.from}
@@ -128,15 +127,12 @@ export default function MarkdownRenderer({ content }) {
   let i = 0
 
   while (i < lines.length) {
-    const line = lines[i]
-    const trimmed = line.trim()
-
+    const trimmed = lines[i].trim()
     if (!trimmed) {
       i += 1
       continue
     }
 
-    // Fenced code / Mermaid block
     if (trimmed.startsWith('```')) {
       const lang = trimmed.slice(3).trim().toLowerCase()
       const codeLines = []
@@ -153,7 +149,7 @@ export default function MarkdownRenderer({ content }) {
         blocks.push(
           <pre
             key={`c-${i}`}
-            className="my-3 overflow-x-auto rounded-xl bg-stone-900 p-3.5 font-mono text-xs leading-relaxed text-stone-100"
+            className="my-3 overflow-x-auto rounded-xl bg-stone-900 p-4 font-mono text-xs leading-relaxed text-stone-100"
           >
             {codeText}
           </pre>,
@@ -162,7 +158,6 @@ export default function MarkdownRenderer({ content }) {
       continue
     }
 
-    // Markdown table
     if (trimmed.startsWith('|') && i + 1 < lines.length && lines[i + 1].includes('---')) {
       const parseRow = (row) =>
         row
@@ -177,9 +172,9 @@ export default function MarkdownRenderer({ content }) {
         i += 1
       }
       blocks.push(
-        <div key={`tbl-${i}`} className="my-3 overflow-x-auto rounded-xl border border-stone-200">
+        <div key={`tbl-${i}`} className="my-4 overflow-x-auto rounded-xl border border-stone-200">
           <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
-            <thead className="bg-stone-100/80 font-semibold text-stone-800">
+            <thead className="bg-stone-100 font-semibold text-stone-800">
               <tr>
                 {headers.map((h, hIdx) => (
                   <th key={hIdx} className="px-3 py-2">
@@ -205,7 +200,36 @@ export default function MarkdownRenderer({ content }) {
       continue
     }
 
-    // Headings
+    if (trimmed.startsWith('## ')) {
+      const title = trimmed.slice(3).trim()
+      blocks.push(
+        <h2
+          key={`h2-${i}`}
+          id={slugifyHeading(title.replace(/\*\*/g, ''))}
+          className="mt-7 mb-2.5 scroll-mt-24 border-b border-stone-200 pb-1.5 text-lg font-bold tracking-tight text-stone-900"
+        >
+          {renderInline(title)}
+        </h2>,
+      )
+      i += 1
+      continue
+    }
+
+    if (trimmed.startsWith('### ')) {
+      const title = trimmed.slice(4).trim()
+      blocks.push(
+        <h3
+          key={`h3-${i}`}
+          id={slugifyHeading(title.replace(/\*\*/g, ''))}
+          className="mt-5 mb-2 scroll-mt-24 text-base font-bold text-stone-900"
+        >
+          {renderInline(title)}
+        </h3>,
+      )
+      i += 1
+      continue
+    }
+
     if (trimmed.startsWith('#### ')) {
       blocks.push(
         <h4 key={`h4-${i}`} className="mt-3 mb-1 text-sm font-bold text-stone-900">
@@ -215,17 +239,7 @@ export default function MarkdownRenderer({ content }) {
       i += 1
       continue
     }
-    if (trimmed.startsWith('### ')) {
-      blocks.push(
-        <h3 key={`h3-${i}`} className="mt-3 mb-1.5 text-base font-bold text-stone-900">
-          {renderInline(trimmed.slice(4))}
-        </h3>,
-      )
-      i += 1
-      continue
-    }
 
-    // Bullet list
     if (/^[-*]\s+/.test(trimmed)) {
       const items = []
       while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
@@ -233,7 +247,7 @@ export default function MarkdownRenderer({ content }) {
         i += 1
       }
       blocks.push(
-        <ul key={`ul-${i}`} className="my-2 list-disc space-y-1.5 pl-5 text-sm text-stone-700">
+        <ul key={`ul-${i}`} className="my-2.5 list-disc space-y-1.5 pl-5 text-sm text-stone-700">
           {items.map((item, idx) => (
             <li key={idx}>{renderInline(item)}</li>
           ))}
@@ -242,7 +256,6 @@ export default function MarkdownRenderer({ content }) {
       continue
     }
 
-    // Numbered list
     if (/^\d+\.\s+/.test(trimmed)) {
       const items = []
       while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
@@ -250,7 +263,7 @@ export default function MarkdownRenderer({ content }) {
         i += 1
       }
       blocks.push(
-        <ol key={`ol-${i}`} className="my-2 list-decimal space-y-1.5 pl-5 text-sm text-stone-700">
+        <ol key={`ol-${i}`} className="my-2.5 list-decimal space-y-1.5 pl-5 text-sm text-stone-700">
           {items.map((item, idx) => (
             <li key={idx}>{renderInline(item)}</li>
           ))}
@@ -259,12 +272,11 @@ export default function MarkdownRenderer({ content }) {
       continue
     }
 
-    // Blockquote
     if (trimmed.startsWith('> ')) {
       blocks.push(
         <blockquote
           key={`bq-${i}`}
-          className="my-2 border-l-3 border-indigo-400 bg-indigo-50/40 px-3 py-2 text-sm text-stone-700"
+          className="my-3 rounded-r-lg border-l-4 border-indigo-500 bg-indigo-50/50 px-4 py-2.5 text-sm text-stone-700"
         >
           {renderInline(trimmed.slice(2))}
         </blockquote>,
@@ -273,7 +285,6 @@ export default function MarkdownRenderer({ content }) {
       continue
     }
 
-    // Paragraph
     const paraLines = []
     while (
       i < lines.length &&
@@ -288,7 +299,7 @@ export default function MarkdownRenderer({ content }) {
       i += 1
     }
     blocks.push(
-      <p key={`p-${i}`} className="my-2 text-sm leading-relaxed text-stone-700">
+      <p key={`p-${i}`} className="my-2.5 text-[15px] leading-relaxed text-stone-700">
         {renderInline(paraLines.join(' '))}
       </p>,
     )
