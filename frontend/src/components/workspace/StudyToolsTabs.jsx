@@ -549,6 +549,32 @@ export function RevisionTab({
           </div>
 
           <div className="rounded-2xl border border-stone-200 bg-white p-5 md:col-span-2">
+            <h3 className="text-sm font-bold text-stone-900">Important Differences</h3>
+            <div className="mt-3 overflow-x-auto rounded-xl border border-stone-200">
+              <table className="min-w-full divide-y divide-stone-200 text-left text-xs">
+                <thead className="bg-stone-50 font-semibold text-stone-800">
+                  <tr>
+                    <th className="px-3 py-2">Dimension</th>
+                    <th className="px-3 py-2">Conceptual / Logical</th>
+                    <th className="px-3 py-2">Physical / Implementation</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100 text-stone-700">
+                  {(rev.important_differences || []).map((diff, idx) => (
+                    <tr key={idx}>
+                      <td className="px-3 py-2 font-semibold text-stone-900">
+                        {diff.dimension}
+                      </td>
+                      <td className="px-3 py-2">{diff.left}</td>
+                      <td className="px-3 py-2">{diff.right}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 md:col-span-2">
             <h3 className="text-sm font-bold text-stone-900">Short Revision Questions</h3>
             <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs font-medium text-stone-700">
               {(rev.short_revision_questions || []).map((q, idx) => (

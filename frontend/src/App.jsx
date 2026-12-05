@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import AppHeader from './components/AppHeader'
 import DashboardView from './components/DashboardView'
 import JourneyWorkspace from './components/JourneyWorkspace'
@@ -36,24 +36,28 @@ export default function App() {
     track: TRACK_OPTIONS[0],
   })
 
-  const refreshFromBackend = useCallback(async () => {
-    try {
-      await api.health()
-      setBackendOnline(true)
-      const [list, acts] = await Promise.all([api.listNotebooks(), api.getActivity()])
-      setNotebooks(list)
-      setActivities(acts)
-      setActiveNotebookId((prev) =>
-        list.some((n) => n.id === prev) ? prev : (list[0]?.id ?? null),
-      )
-    } catch {
-      setBackendOnline(false)
+  useEffect(() => {
+    let active = true
+    async function initBackend() {
+      try {
+        await api.health()
+        const [list, acts] = await Promise.all([api.listNotebooks(), api.getActivity()])
+        if (!active) return
+        setBackendOnline(true)
+        setNotebooks(list)
+        setActivities(acts)
+        setActiveNotebookId((prev) =>
+          list.some((n) => n.id === prev) ? prev : (list[0]?.id ?? null),
+        )
+      } catch {
+        if (active) setBackendOnline(false)
+      }
+    }
+    initBackend()
+    return () => {
+      active = false
     }
   }, [])
-
-  useEffect(() => {
-    refreshFromBackend()
-  }, [refreshFromBackend])
 
   useEffect(() => {
     if (!backendOnline) {

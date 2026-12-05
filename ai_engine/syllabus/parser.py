@@ -159,7 +159,7 @@ def parse_pyq_questions(
     buffer = ""
     for line in lines:
         starts_new = bool(
-            re.match(r"^(?:q\.?\s*\d+|\d+[.)]|\([a-z]\))\s+", line, re.IGNORECASE)
+            re.match(r"^(?:q\.?\s*\d+[.)]?|\d+[.)]|\([a-z]\))\s+", line, re.IGNORECASE)
         )
         if starts_new and buffer:
             questions.append(buffer.strip())
@@ -174,7 +174,7 @@ def parse_pyq_questions(
 
     mapped: list[dict[str, Any]] = []
     for raw_q in questions[:40]:
-        cleaned_q = re.sub(r"^(?:q\.?\s*\d+|\d+[.)])\s*", "", raw_q, flags=re.IGNORECASE).strip()
+        cleaned_q = re.sub(r"^(?:q\.?\s*\d+[.)]?|\d+[.)])\s*", "", raw_q, flags=re.IGNORECASE).strip()
         if len(cleaned_q) < 10:
             continue
 

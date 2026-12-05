@@ -33,6 +33,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  exportMkdocs: (id) => request(`/notebooks/${id}/export/mkdocs`),
   deleteNotebook: (id) =>
     request(`/notebooks/${id}`, {
       method: 'DELETE',

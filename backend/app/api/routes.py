@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ai_engine.syllabus.parser import parse_syllabus_structure
+from notes_engine.rendering.compiler import build_mkdocs_manifest
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.models.entities import (
@@ -114,6 +115,12 @@ def create_notebook(
 @router.get("/notebooks/{notebook_id}")
 def get_notebook(notebook_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     return serialize_notebook(_require_notebook(db, notebook_id))
+
+
+@router.get("/notebooks/{notebook_id}/export/mkdocs")
+def export_mkdocs_bundle(notebook_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    serialized = serialize_notebook(_require_notebook(db, notebook_id))
+    return build_mkdocs_manifest(serialized)
 
 
 @router.patch("/notebooks/{notebook_id}")

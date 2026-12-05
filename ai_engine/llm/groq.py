@@ -62,7 +62,8 @@ class GroqProvider(LLMProvider):
         }
 
         last_error: str | None = None
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        client_timeout = httpx.Timeout(connect=3.0, read=self.timeout, write=10.0, pool=3.0)
+        async with httpx.AsyncClient(timeout=client_timeout) as client:
             for _ in range(2):
                 try:
                     resp = await client.post(
@@ -85,6 +86,9 @@ class GroqProvider(LLMProvider):
                             model=self.model,
                         )
                     last_error = "Groq returned an empty response."
+                except httpx.ConnectError as exc:
+                    last_error = str(exc)
+                    break
                 except Exception as exc:  # noqa: BLE001
                     last_error = str(exc)
 

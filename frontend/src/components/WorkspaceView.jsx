@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { api } from '../services/api'
 import NotesReaderTab from './workspace/NotesReaderTab'
 import { PracticeTab, PyqsTab, RevisionTab } from './workspace/StudyToolsTabs'
 import SyllabusTab from './workspace/SyllabusTab'
@@ -21,8 +22,18 @@ export default function WorkspaceView({
   onBackToNotebooks,
 }) {
   const [localTab, setLocalTab] = useState(activeTab || 'syllabus')
+  const [mkdocsModal, setMkdocsModal] = useState(null)
   const tab = activeTab || localTab
   const setTab = onTabChange || setLocalTab
+
+  async function handlePreviewMkdocs() {
+    try {
+      const manifest = await api.exportMkdocs(notebook.id)
+      setMkdocsModal(manifest)
+    } catch {
+      // ignore if backend offline
+    }
+  }
 
   if (!notebook) {
     return (
@@ -88,26 +99,60 @@ export default function WorkspaceView({
         </div>
 
         {/* Workspace Tabs (PRD Section 7) */}
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-stone-100 p-1">
-          {WORKSPACE_TABS.map((item) => {
-            const active = tab === item.id
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  active
-                    ? 'bg-white text-indigo-700 shadow-2xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                {item.label}
-              </button>
-            )
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-stone-100 p-1">
+            {WORKSPACE_TABS.map((item) => {
+              const active = tab === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-white text-indigo-700 shadow-2xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              )
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={handlePreviewMkdocs}
+            className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+          >
+            MkDocs Export
+          </button>
         </div>
       </div>
+
+      {mkdocsModal && (
+        <div className="mb-6 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+            <div>
+              <h2 className="text-sm font-bold text-stone-900">
+                MkDocs Material / Zensical Export Manifest
+              </h2>
+              <p className="text-xs text-stone-500">
+                {Object.keys(mkdocsModal.files || {}).length} Markdown topic files mapped
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMkdocsModal(null)}
+              className="rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-semibold text-stone-600 hover:bg-stone-50"
+            >
+              Close
+            </button>
+          </div>
+          <pre className="mt-3 max-h-60 overflow-auto rounded-xl bg-stone-900 p-3 font-mono text-xs text-stone-100">
+            {mkdocsModal.mkdocs_yml}
+          </pre>
+        </div>
+      )}
 
       {tab === 'syllabus' && (
         <SyllabusTab

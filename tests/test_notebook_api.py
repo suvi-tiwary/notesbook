@@ -6,21 +6,60 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-# Configure isolated SQLite DB for tests before importing backend.app.main
+# Configure isolated SQLite DB and offline LLM target for fast deterministic tests
 TEST_DB_PATH = Path(__file__).resolve().parent / "test_notebook.db"
 os.environ["NOTEBOOK_DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH.as_posix()}"
 os.environ["NOTEBOOK_STORAGE_DIR"] = str(Path(__file__).resolve().parent / "test_storage")
+os.environ["OLLAMA_BASE_URL"] = "http://127.0.0.1:1"
 
+from ai_engine.llm.base import LLMResponse  # noqa: E402
+from ai_engine.llm.ollama import OllamaProvider  # noqa: E402
+from ai_engine.rag.rag_titan_adapter import RagTitanAdapter  # noqa: E402
+from ai_engine.syllabus.parser import parse_syllabus_structure  # noqa: E402
 from backend.app.core.database import Base, engine  # noqa: E402
 from backend.app.main import app  # noqa: E402
+from notes_engine.validation.markdown_validator import validate_markdown  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def reset_db():
+def reset_db(monkeypatch):
+    async def fake_generate(self, prompt, system_prompt="", temperature=0.3, max_tokens=2048):
+        return LLMResponse(
+            text="",
+            provider=self.name,
+            model=self.model,
+            used_fallback=True,
+            error="offline test mode",
+        )
+
+    monkeypatch.setattr(OllamaProvider, "generate", fake_generate)
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     yield
     Base.metadata.drop_all(bind=engine)
+
+
+def test_rag_titan_and_syllabus_parser_units():
+    adapter = RagTitanAdapter(chunk_size=60, overlap=10)
+    chunks = adapter.chunk_document(
+        "Unit 1: Introduction to DBMS\n\nER Model defines entities and relationships.\n\nNormalization removes redundancy.",
+        source="aktu_dbms.txt",
+    )
+    assert len(chunks) >= 2
+    retrieved = adapter.retrieve("ER Model entities", chunks, top_k=2)
+    assert retrieved
+    assert "ER Model" in retrieved[0].text
+
+    parsed = parse_syllabus_structure(
+        "Subject: Database Management System\nUnit 1: Introduction to DBMS\nDatabase Fundamentals, Database Architecture, ER Model",
+        default_subject="DBMS",
+    )
+    assert parsed["subjects"][0]["title"] == "Database Management System"
+    assert len(parsed["subjects"][0]["units"][0]["topics"]) == 3
+
+    report = validate_markdown("# Title\n\n```mermaid\nflowchart TD\nA --> B\n```\n")
+    assert report.valid is True
+    assert report.mermaid_blocks == 1
 
 
 def test_end_to_end_notebook_syllabus_notes_pyqs_and_settings():
@@ -52,7 +91,7 @@ def test_end_to_end_notebook_syllabus_notes_pyqs_and_settings():
         first_unit = syl_nb["subjects"][0]["units"][0]
         first_topic = first_unit["topics"][0]
 
-        # 4. Edit syllabus hierarchy (add topic, rename topic)
+        # 4. Edit syllabus hierarchy (add topic)
         added = client.post(
             f"/api/notebooks/{nb_id}/units/{first_unit['id']}/topics",
             json={"title": "Codd Rules"},
@@ -109,9 +148,7 @@ def test_end_to_end_notebook_syllabus_notes_pyqs_and_settings():
             json={"action": "simpler"},
         )
         assert sec_regen.status_code == 200
-        assert "Plain-English" in sec_regen.json()["topic"]["markdown_content"] or len(
-            sec_regen.json()["topic"]["sections"]
-        ) == 12
+        assert len(sec_regen.json()["topic"]["sections"]) == 12
 
         # 8. Practice & Revision generation
         prac_res = client.post(
@@ -125,6 +162,7 @@ def test_end_to_end_notebook_syllabus_notes_pyqs_and_settings():
         )
         assert rev_res.status_code == 200
         assert "quick_summary" in rev_res.json()["revision"]
+        assert "important_differences" in rev_res.json()["revision"]
 
         # 9. PYQ upload & solution generation
         pyq_upload = client.post(
@@ -146,10 +184,15 @@ def test_end_to_end_notebook_syllabus_notes_pyqs_and_settings():
         assert solve_res.status_code == 200
         assert len(solve_res.json()["solution"]) > 20
 
-        # 10. Cross-notebook search & LLM provider switch
+        # 10. Cross-notebook search, MkDocs export, & LLM provider switch
         search_res = client.get("/api/search", params={"q": "Database"})
         assert search_res.status_code == 200
         assert len(search_res.json()["results"]) >= 1
+
+        mkdocs_res = client.get(f"/api/notebooks/{nb_id}/export/mkdocs")
+        assert mkdocs_res.status_code == 200
+        assert "theme:\n  name: material" in mkdocs_res.json()["mkdocs_yml"]
+        assert len(mkdocs_res.json()["files"]) >= 10
 
         settings_res = client.put(
             "/api/settings/llm",

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../services/api'
 
 export default function SettingsView({ backendOnline }) {
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(backendOnline)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [form, setForm] = useState({
@@ -16,13 +16,12 @@ export default function SettingsView({ backendOnline }) {
   const [groqConfigured, setGroqConfigured] = useState(false)
 
   useEffect(() => {
-    if (!backendOnline) {
-      setLoading(false)
-      return
-    }
+    if (!backendOnline) return
+    let active = true
     api
       .getLlmSettings()
       .then((data) => {
+        if (!active) return
         setForm({
           provider: data.provider || 'ollama',
           ollama_base_url: data.ollama_base_url || 'http://localhost:11434',
@@ -34,7 +33,12 @@ export default function SettingsView({ backendOnline }) {
         setHealth(data.health || null)
       })
       .catch(() => {})
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [backendOnline])
 
   async function handleSave(e) {
