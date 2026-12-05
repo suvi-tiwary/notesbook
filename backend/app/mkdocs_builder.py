@@ -10,6 +10,7 @@ from mkdocs.commands.build import build as mkdocs_build
 from mkdocs.config import load_config
 
 from backend.app.db import SITES_DIR
+from backend.app.ollama_service import clean_markdown_output
 
 logger = logging.getLogger("notebook.mkdocs")
 
@@ -175,17 +176,26 @@ def build_mkdocs_site(notebook: dict[str, Any]) -> str:
         for t_idx, topic in enumerate(unit.get("topics", []), start=1):
             t_slug = f"topic-{t_idx}-{_slugify(topic['title'])[:40]}"
             rel_path = f"{u_slug}/{t_slug}.md"
-            raw_body = (topic.get("markdown_notes") or "").strip()
+            raw_body = clean_markdown_output(
+                (topic.get("markdown_notes") or "").strip(),
+                topic_title=topic["title"],
+            )
+            subtopics = topic.get("subtopics") or []
             has_notes = bool(raw_body)
-            body = (
-                raw_body
-                if has_notes
-                else (
+            if has_notes:
+                body = raw_body
+            else:
+                sub_lines = (
+                    "\n".join(f"- {s}" for s in subtopics)
+                    if subtopics
+                    else f"- {topic['title']}"
+                )
+                body = (
                     f'!!! warning "Pending Generation"\n'
                     f"    Notes for **{topic['title']}** have not been generated yet. "
-                    f"Click **Generate** next to this topic in Notebook to populate this page.\n"
+                    f"Click **Generate** in Notebook to populate this page.\n\n"
+                    f"## Topics Covered\n\n{sub_lines}\n"
                 )
-            )
 
             (docs_dir / rel_path).write_text(
                 f"# {topic['title']}\n\n{body}\n",
@@ -193,11 +203,16 @@ def build_mkdocs_site(notebook: dict[str, Any]) -> str:
             )
             nav_lines.append(f"      - {_yaml_quote(topic['title'])}: {rel_path}")
             status_label = "Notes ready" if has_notes else "Pending generation"
+            sub_summary = (
+                f" ({len(subtopics)} subtopics)" if subtopics else ""
+            )
             index_lines.append(f"-   **{topic['title']}**")
             index_lines.append("")
             index_lines.append("    ---")
             index_lines.append("")
-            index_lines.append(f"    {status_label} — [:octicons-arrow-right-24: Open notes]({rel_path})")
+            index_lines.append(
+                f"    {status_label}{sub_summary} — [:octicons-arrow-right-24: Open notes]({rel_path})"
+            )
             index_lines.append("")
 
         index_lines.append("</div>")
@@ -245,6 +260,7 @@ def build_mkdocs_site(notebook: dict[str, Any]) -> str:
             "  - tables",
             "  - toc:",
             "      permalink: true",
+            "      toc_depth: 3",
             *nav_lines,
         ]
     )

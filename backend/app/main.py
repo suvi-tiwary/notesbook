@@ -5,11 +5,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import anyio
+import json
 
 from backend.app.db import (
     SITES_DIR,
@@ -73,6 +74,14 @@ app.add_middleware(
 
 SITES_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/site", StaticFiles(directory=str(SITES_DIR), html=True), name="mkdocs-sites")
+
+
+@app.middleware("http")
+async def no_cache_for_sites(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/site"):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
 
 
 class NotebookCreate(BaseModel):
@@ -349,7 +358,8 @@ async def api_generate_single_topic(
     with get_conn() as conn:
         row = conn.execute(
             """
-            SELECT t.id, t.title AS topic_title, u.title AS unit_title,
+            SELECT t.id, t.title AS topic_title, t.subtopics AS subtopics_json,
+                   u.title AS unit_title,
                    n.id AS notebook_id, n.subject AS subject_title, n.name AS notebook_name,
                    n.semester AS semester
             FROM topics t
@@ -363,10 +373,16 @@ async def api_generate_single_topic(
             raise HTTPException(status_code=404, detail="Topic not found.")
 
     try:
+        subtopics = json.loads(row["subtopics_json"] or "[]")
+    except json.JSONDecodeError:
+        subtopics = []
+
+    try:
         res = await generate_topic_notes(
             subject=row["subject_title"] or row["notebook_name"],
             unit_title=row["unit_title"],
             topic_title=row["topic_title"],
+            subtopics=subtopics if isinstance(subtopics, list) else [],
             semester=row["semester"],
             model_override=model,
         )
@@ -402,13 +418,20 @@ async def api_build_notebook_docs(
         if nb is None:
             raise HTTPException(status_code=404, detail="Notebook not found.")
 
-    pending: list[tuple[int, str, str]] = []
+    pending: list[tuple[int, str, str, list[str]]] = []
     for unit in nb["units"]:
         if unit_id is not None and unit["id"] != unit_id:
             continue
         for topic in unit["topics"]:
             if force or not (topic.get("markdown_notes") or "").strip():
-                pending.append((topic["id"], unit["title"], topic["title"]))
+                pending.append(
+                    (
+                        topic["id"],
+                        unit["title"],
+                        topic["title"],
+                        topic.get("subtopics") or [],
+                    )
+                )
 
     total = len(pending)
     logger.info(
@@ -417,13 +440,14 @@ async def api_build_notebook_docs(
         total,
     )
 
-    for idx, (t_id, unit_title, topic_title) in enumerate(pending, start=1):
-        logger.info("[BUILD-DOCS] Topic %d/%d: %s", idx, total, topic_title)
+    for idx, (t_id, unit_title, topic_title, subtopics) in enumerate(pending, start=1):
+        logger.info("[BUILD-DOCS] Topic %d/%d: %s (%d subtopics)", idx, total, topic_title, len(subtopics))
         try:
             res = await generate_topic_notes(
                 subject=nb["subject"] or nb["name"],
                 unit_title=unit_title,
                 topic_title=topic_title,
+                subtopics=subtopics,
                 semester=nb["semester"],
                 model_override=model,
             )

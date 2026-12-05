@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -57,6 +58,7 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 unit_id INTEGER NOT NULL REFERENCES units(id) ON DELETE CASCADE,
                 title TEXT NOT NULL,
+                subtopics TEXT NOT NULL DEFAULT '[]',
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 markdown_notes TEXT NOT NULL DEFAULT '',
                 model_used TEXT NOT NULL DEFAULT '',
@@ -64,11 +66,23 @@ def init_db() -> None:
             );
             """
         )
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(notebooks)").fetchall()}
-        if "semester" not in cols:
+        nb_cols = {r["name"] for r in conn.execute("PRAGMA table_info(notebooks)").fetchall()}
+        if "semester" not in nb_cols:
             conn.execute("ALTER TABLE notebooks ADD COLUMN semester TEXT NOT NULL DEFAULT 'Sem 5'")
-        if "docs_url" not in cols:
+        if "docs_url" not in nb_cols:
             conn.execute("ALTER TABLE notebooks ADD COLUMN docs_url TEXT NOT NULL DEFAULT ''")
+
+        t_cols = {r["name"] for r in conn.execute("PRAGMA table_info(topics)").fetchall()}
+        if "subtopics" not in t_cols:
+            conn.execute("ALTER TABLE topics ADD COLUMN subtopics TEXT NOT NULL DEFAULT '[]'")
+
+
+def _parse_subtopics(raw: str) -> list[str]:
+    try:
+        val = json.loads(raw or "[]")
+        return [str(x) for x in val if str(x).strip()] if isinstance(val, list) else []
+    except json.JSONDecodeError:
+        return []
 
 
 def serialize_notebook(conn: sqlite3.Connection, notebook_id: int) -> dict[str, Any] | None:
@@ -100,6 +114,7 @@ def serialize_notebook(conn: sqlite3.Connection, notebook_id: int) -> dict[str, 
                     "id": t["id"],
                     "unit_id": t["unit_id"],
                     "title": t["title"],
+                    "subtopics": _parse_subtopics(t["subtopics"]),
                     "sort_order": t["sort_order"],
                     "markdown_notes": t["markdown_notes"],
                     "model_used": t["model_used"],
@@ -164,10 +179,18 @@ def replace_notebook_structure(
             (notebook_id, unit["title"], u_idx),
         )
         unit_id = cur.lastrowid
-        for t_idx, topic_title in enumerate(unit.get("topics", [])):
+        for t_idx, topic_item in enumerate(unit.get("topics", [])):
+            if isinstance(topic_item, dict):
+                t_title = str(topic_item.get("title") or "").strip()
+                t_subs = [str(s).strip() for s in (topic_item.get("subtopics") or []) if str(s).strip()]
+            else:
+                t_title = str(topic_item).strip()
+                t_subs = []
+            if not t_title:
+                continue
             conn.execute(
-                "INSERT INTO topics (unit_id, title, sort_order) VALUES (?, ?, ?)",
-                (unit_id, topic_title, t_idx),
+                "INSERT INTO topics (unit_id, title, subtopics, sort_order) VALUES (?, ?, ?, ?)",
+                (unit_id, t_title, json.dumps(t_subs), t_idx),
             )
 
     return serialize_notebook(conn, notebook_id)

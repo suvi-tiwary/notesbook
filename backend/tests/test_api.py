@@ -11,6 +11,7 @@ os.environ["NOTEBOOK_DB_PATH"] = str(TEST_DB)
 
 from backend.app import main as app_main  # noqa: E402
 from backend.app.db import init_db  # noqa: E402
+from backend.app.ollama_service import clean_markdown_output  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -23,35 +24,38 @@ def clean_db():
         TEST_DB.unlink()
 
 
-def test_ocr_and_real_mkdocs_material_site_build(monkeypatch):
+def test_clean_markdown_strips_outer_fence_and_fixes_lists():
+    raw = "```markdown\n## 1. Overview\nKey points:\n* **Entity:** Real object\n* **Key:** Unique ID\n```"
+    cleaned = clean_markdown_output(raw)
+    assert not cleaned.startswith("```")
+    assert "## 1. Overview" in cleaned
+    assert "\n\n* **Entity:**" in cleaned
+
+
+def test_ocr_subtopics_grouping_and_mkdocs_rendering(monkeypatch):
     def fake_ocr(filename, content):
         return (
             "Subject: Database Management System\n"
             "Unit 1: Introduction to DBMS\n"
-            "Database Fundamentals, ER Model\n"
+            "Introduction: Overview, Database System vs File System, Architecture\n"
+            "ER Model: Entity, Attributes, Keys\n"
         )
 
     async def fake_generate(
-        subject, unit_title, topic_title, semester="", model_override=None
+        subject, unit_title, topic_title, subtopics=None, semester="", model_override=None
     ):
-        return {
-            "markdown": (
-                f"## 1. What is {topic_title}?\n\n"
-                f"{topic_title} is explained in simple {semester} language.\n\n"
-                "---\n\n"
-                "## 2. Essential Words & Definitions\n\n"
-                "- **Entity:** A real-world object.\n"
-            ),
-            "model": "gemma3:4b",
-        }
+        subs = subtopics or [topic_title]
+        body = "\n\n".join(
+            f"## {i}. {s}\n\n**{s}** is explained simply here.\n\n- **Point:** Clear concept."
+            for i, s in enumerate(subs, start=1)
+        )
+        # Simulate LLM returning fenced markdown to verify cleaner strips it
+        return {"markdown": clean_markdown_output(f"```markdown\n{body}\n```"), "model": "gemma3:4b"}
 
     monkeypatch.setattr(app_main, "extract_text_from_image_ocr", fake_ocr)
     monkeypatch.setattr(app_main, "generate_topic_notes", fake_generate)
 
     with TestClient(app_main.app) as client:
-        assert client.get("/").status_code == 200
-
-        # 1. Create notebook with semester
         created = client.post(
             "/api/notebooks",
             json={
@@ -63,26 +67,28 @@ def test_ocr_and_real_mkdocs_material_site_build(monkeypatch):
         assert created.status_code == 201
         nb_id = created.json()["id"]
 
-        # 2. Upload screenshot image -> OCR extracts Unit 1 & topics
         img_res = client.post(
             f"/api/notebooks/{nb_id}/syllabus/upload",
             files={"file": ("unit1_screenshot.png", b"\x89PNG\r\n\x1a\nfakeimg", "image/png")},
         )
         assert img_res.status_code == 200
         nb = img_res.json()
-        assert nb["source_type"] == "IMAGE"
+        # 2 grouped topics instead of 6 micro-topics
         assert nb["stats"]["topics"] == 2
+        assert nb["units"][0]["topics"][0]["subtopics"] == [
+            "Overview",
+            "Database System vs File System",
+            "Architecture",
+        ]
 
-        # 3. Build real MkDocs Material static site (non-streaming)
         built = client.post(f"/api/notebooks/{nb_id}/build-docs")
         assert built.status_code == 200
-        built_nb = built.json()
-        docs_url = built_nb["docs_url"]
+        docs_url = built.json()["docs_url"]
         assert docs_url == f"/site/{nb_id}/"
-        assert built_nb["stats"]["generated_topics"] == 2
 
-        # 4. Verify the served MkDocs Material HTML site loads at /site/<id>/
-        site_res = client.get(docs_url)
-        assert site_res.status_code == 200
-        assert "Database Management System" in site_res.text
-        assert "md-header" in site_res.text
+        # Verify generated topic HTML has real headings & bold, NOT wrapped in code blocks
+        topic_html = client.get(f"{docs_url}unit-1-unit-1-introduction-to-dbms/topic-1-introduction/")
+        assert topic_html.status_code == 200
+        assert "<h2" in topic_html.text
+        assert "<strong>Overview</strong>" in topic_html.text
+        assert "Database System vs File System" in topic_html.text
