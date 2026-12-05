@@ -2,11 +2,19 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import re
+import subprocess
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from docx import Document as DocxDocument
 from pypdf import PdfReader
+
+logger = logging.getLogger("notebook.parser")
+
+OCR_SCRIPT = Path(__file__).resolve().parent / "ocr.ps1"
 
 UNIT_PATTERN = re.compile(
     r"^(?:unit|module|chapter|section)\s*[-–:]?\s*([ivxlcdm]+|\d+)\s*[:\-–.]?\s*(.*)$",
@@ -17,7 +25,7 @@ SUBJECT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 DOC_EXTENSIONS = (".pdf", ".docx", ".txt")
 
 
@@ -41,14 +49,62 @@ def extract_text_from_document(filename: str, content: bytes) -> str:
     return content.decode("utf-8", errors="replace").strip()
 
 
+def extract_text_from_image_ocr(filename: str, content: bytes) -> str:
+    """Extract text from screenshot images in ~1s using Windows built-in WinRT OCR."""
+    if not OCR_SCRIPT.exists():
+        return ""
+
+    suffix = Path(filename).suffix or ".png"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(content)
+        tmp_path = Path(tmp.name)
+
+    try:
+        proc = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(OCR_SCRIPT),
+                "-ImagePath",
+                str(tmp_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=25,
+            check=False,
+        )
+        extracted = (proc.stdout or "").strip()
+        if extracted:
+            logger.info("[OCR] Extracted %d chars from image '%s'", len(extracted), filename)
+        else:
+            logger.warning("[OCR] No text returned for '%s': %s", filename, (proc.stderr or "").strip())
+        return extracted
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[OCR] Failed on '%s': %s", filename, exc)
+        return ""
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
 def _split_topic_line(line: str) -> list[str]:
     cleaned = re.sub(r"^[\-\*•\d.)\s]+", "", line).strip()
     cleaned = re.sub(r"^topic\s*\d+\s*[:\-–]\s*", "", cleaned, flags=re.IGNORECASE).strip()
     if not cleaned:
         return []
+
+    # Handle colon-prefixed group lines like "Data Models: Relational, Network, Hierarchical"
+    if ":" in cleaned and cleaned.index(":") < 45 and cleaned.count(",") >= 1:
+        prefix, rest = cleaned.split(":", 1)
+        items = [p.strip(" .") for p in rest.split(",") if len(p.strip(" .")) >= 2]
+        if items:
+            return [f"{prefix.strip()} — {item}" for item in items]
+
     if ";" in cleaned:
         parts = [p.strip(" .") for p in cleaned.split(";")]
-    elif cleaned.count(",") >= 1 and len(cleaned) < 200:
+    elif cleaned.count(",") >= 1 and len(cleaned) < 220:
         parts = [p.strip(" .") for p in cleaned.split(",")]
     else:
         parts = [cleaned.rstrip(".")]
@@ -63,12 +119,12 @@ def parse_syllabus_text(raw_text: str, default_subject: str = "My Subject") -> d
             "units": [
                 {
                     "title": "Unit 1: Syllabus Topics",
-                    "topics": ["Topic 1: Core Fundamentals"],
+                    "topics": [f"{default_subject} Introduction"],
                 }
             ],
         }
 
-    # Check if vision model returned JSON
+    # Check if LLM returned structured JSON
     json_match = re.search(r"\{.*\}", text, flags=re.DOTALL)
     if json_match:
         try:
@@ -112,7 +168,7 @@ def parse_syllabus_text(raw_text: str, default_subject: str = "My Subject") -> d
             units.append(current_unit)
             continue
 
-        if re.match(r"^(course\s+code|credits|l-t-p|hours|text\s+books)\b", line, re.I):
+        if re.match(r"^(course\s+code|credits|l-t-p|hours|text\s+books|co\d+)\b", line, re.I):
             continue
 
         if current_unit is None:

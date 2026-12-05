@@ -8,6 +8,7 @@ from typing import Any
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = BACKEND_DIR / "storage" / "notebook.db"
+SITES_DIR = BACKEND_DIR / "storage" / "sites"
 
 
 def get_db_path() -> Path:
@@ -30,15 +31,18 @@ def get_conn():
 
 
 def init_db() -> None:
+    SITES_DIR.mkdir(parents=True, exist_ok=True)
     with get_conn() as conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS notebooks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
+                semester TEXT NOT NULL DEFAULT 'Sem 5',
                 subject TEXT NOT NULL DEFAULT '',
                 source_filename TEXT NOT NULL DEFAULT '',
                 source_type TEXT NOT NULL DEFAULT '',
+                docs_url TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -60,6 +64,11 @@ def init_db() -> None:
             );
             """
         )
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(notebooks)").fetchall()}
+        if "semester" not in cols:
+            conn.execute("ALTER TABLE notebooks ADD COLUMN semester TEXT NOT NULL DEFAULT 'Sem 5'")
+        if "docs_url" not in cols:
+            conn.execute("ALTER TABLE notebooks ADD COLUMN docs_url TEXT NOT NULL DEFAULT ''")
 
 
 def serialize_notebook(conn: sqlite3.Connection, notebook_id: int) -> dict[str, Any] | None:
@@ -110,9 +119,11 @@ def serialize_notebook(conn: sqlite3.Connection, notebook_id: int) -> dict[str, 
     return {
         "id": nb["id"],
         "name": nb["name"],
+        "semester": nb["semester"],
         "subject": nb["subject"],
         "source_filename": nb["source_filename"],
         "source_type": nb["source_type"],
+        "docs_url": nb["docs_url"],
         "created_at": nb["created_at"],
         "stats": {
             "units": len(units),
@@ -142,7 +153,7 @@ def replace_notebook_structure(
     units_data: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
     conn.execute(
-        "UPDATE notebooks SET subject = ?, source_filename = ?, source_type = ? WHERE id = ?",
+        "UPDATE notebooks SET subject = ?, source_filename = ?, source_type = ?, docs_url = '' WHERE id = ?",
         (subject, source_filename, source_type, notebook_id),
     )
     conn.execute("DELETE FROM units WHERE notebook_id = ?", (notebook_id,))

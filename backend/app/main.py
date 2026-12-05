@@ -1,34 +1,43 @@
 from __future__ import annotations
 
-import json
-import re
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+import anyio
 
 from backend.app.db import (
+    SITES_DIR,
     get_conn,
     init_db,
     list_notebooks,
     replace_notebook_structure,
     serialize_notebook,
 )
+from backend.app.mkdocs_builder import build_mkdocs_site
 from backend.app.ollama_service import (
     check_ollama,
     extract_syllabus_from_image,
-    stream_topic_notes,
+    generate_topic_notes,
 )
 from backend.app.parser import (
     extract_text_from_document,
+    extract_text_from_image_ocr,
     is_image_filename,
     is_supported_filename,
     parse_syllabus_text,
 )
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("notebook.api")
 
 SAMPLE_UNIT1_DBMS = """Subject: Database Management System
 
@@ -43,13 +52,14 @@ ER Model
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    logger.info("Notebook backend ready. Database and MkDocs sites folder initialized.")
     yield
 
 
 app = FastAPI(
-    title="Notebook API",
-    description="Simple syllabus-to-MkDocs streaming notes powered by Ollama gemma3:4b",
-    version="1.0.0",
+    title="Notebook Docs API",
+    description="Syllabus PDF & Screenshot -> Real MkDocs Material Docs powered by Ollama gemma3:4b",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -61,9 +71,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+SITES_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/site", StaticFiles(directory=str(SITES_DIR), html=True), name="mkdocs-sites")
+
 
 class NotebookCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
+    semester: str = Field(default="Sem 5", max_length=40)
     subject: str = Field(default="Database Management System", max_length=200)
 
 
@@ -80,14 +94,10 @@ class ManualSyllabusPayload(BaseModel):
     raw_text: str = Field(..., min_length=1)
 
 
-def _slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "topic"
-
-
 @app.get("/")
 def root() -> dict[str, str]:
     return {
-        "service": "Notebook API",
+        "service": "Notebook Docs API",
         "status": "ok",
         "docs": "/docs",
         "frontend": "http://localhost:5173",
@@ -110,11 +120,12 @@ def api_list_notebooks() -> list[dict[str, Any]]:
 def api_create_notebook(payload: NotebookCreate) -> dict[str, Any]:
     with get_conn() as conn:
         cur = conn.execute(
-            "INSERT INTO notebooks (name, subject) VALUES (?, ?)",
-            (payload.name.strip(), payload.subject.strip()),
+            "INSERT INTO notebooks (name, semester, subject) VALUES (?, ?, ?)",
+            (payload.name.strip(), payload.semester.strip(), payload.subject.strip()),
         )
         nb = serialize_notebook(conn, cur.lastrowid)
         assert nb is not None
+        logger.info("[NOTEBOOK] Created #%s '%s' (%s)", nb["id"], nb["name"], nb["semester"])
         return nb
 
 
@@ -137,7 +148,7 @@ async def api_upload_syllabus(
     if not is_supported_filename(filename):
         raise HTTPException(
             status_code=400,
-            detail="Upload a PDF, DOCX, TXT, or Image (PNG, JPG, WEBP) syllabus.",
+            detail="Upload a PDF, DOCX, TXT, or Screenshot Image (PNG, JPG, WEBP).",
         )
 
     content = await file.read()
@@ -148,23 +159,32 @@ async def api_upload_syllabus(
         nb = serialize_notebook(conn, notebook_id)
         if nb is None:
             raise HTTPException(status_code=404, detail="Notebook not found.")
-        default_subject = nb["subject"] or "My Subject"
+        default_subject = nb["subject"] or nb["name"] or "My Subject"
+
+    logger.info("[UPLOAD] Notebook #%d received '%s' (%d bytes)", notebook_id, filename, len(content))
 
     if is_image_filename(filename):
-        vision_res = await extract_syllabus_from_image(
-            content,
-            default_subject=default_subject,
-            model_override=model,
-        )
-        raw_text = vision_res.get("raw_text", "")
         source_type = "IMAGE"
+        raw_text = extract_text_from_image_ocr(filename, content)
+        if not raw_text:
+            vision_res = await extract_syllabus_from_image(
+                content,
+                default_subject=default_subject,
+                model_override=model,
+            )
+            raw_text = vision_res.get("raw_text", "")
         parsed = parse_syllabus_text(raw_text, default_subject=default_subject)
-        if not vision_res.get("used_vision"):
-            parsed["warning"] = vision_res.get("error") or "Vision extraction unavailable."
     else:
-        raw_text = extract_text_from_document(filename, content)
         source_type = Path(filename).suffix.lstrip(".").upper() or "PDF"
+        raw_text = extract_text_from_document(filename, content)
         parsed = parse_syllabus_text(raw_text, default_subject=default_subject)
+
+    logger.info(
+        "[SYLLABUS] Extracted subject='%s' | units=%d | topics=%d",
+        parsed["subject"],
+        len(parsed["units"]),
+        sum(len(u["topics"]) for u in parsed["units"]),
+    )
 
     with get_conn() as conn:
         updated = replace_notebook_structure(
@@ -177,13 +197,18 @@ async def api_upload_syllabus(
         )
         if updated is None:
             raise HTTPException(status_code=404, detail="Notebook not found.")
-        if parsed.get("warning"):
-            updated["warning"] = parsed["warning"]
-        return updated
+
+    docs_url = await anyio.to_thread.run_sync(build_mkdocs_site, updated)
+    with get_conn() as conn:
+        conn.execute("UPDATE notebooks SET docs_url = ? WHERE id = ?", (docs_url, notebook_id))
+        final_nb = serialize_notebook(conn, notebook_id)
+        assert final_nb is not None
+        final_nb["extracted_text"] = raw_text[:1500]
+        return final_nb
 
 
 @app.post("/api/notebooks/{notebook_id}/syllabus/sample")
-def api_load_sample_syllabus(notebook_id: int) -> dict[str, Any]:
+async def api_load_sample_syllabus(notebook_id: int) -> dict[str, Any]:
     parsed = parse_syllabus_text(SAMPLE_UNIT1_DBMS, default_subject="Database Management System")
     with get_conn() as conn:
         updated = replace_notebook_structure(
@@ -196,11 +221,15 @@ def api_load_sample_syllabus(notebook_id: int) -> dict[str, Any]:
         )
         if updated is None:
             raise HTTPException(status_code=404, detail="Notebook not found.")
-        return updated
+
+    docs_url = await anyio.to_thread.run_sync(build_mkdocs_site, updated)
+    with get_conn() as conn:
+        conn.execute("UPDATE notebooks SET docs_url = ? WHERE id = ?", (docs_url, notebook_id))
+        return serialize_notebook(conn, notebook_id)  # type: ignore[return-value]
 
 
 @app.post("/api/notebooks/{notebook_id}/syllabus/manual")
-def api_manual_syllabus(notebook_id: int, payload: ManualSyllabusPayload) -> dict[str, Any]:
+async def api_manual_syllabus(notebook_id: int, payload: ManualSyllabusPayload) -> dict[str, Any]:
     parsed = parse_syllabus_text(payload.raw_text, default_subject=payload.subject.strip())
     with get_conn() as conn:
         updated = replace_notebook_structure(
@@ -213,7 +242,11 @@ def api_manual_syllabus(notebook_id: int, payload: ManualSyllabusPayload) -> dic
         )
         if updated is None:
             raise HTTPException(status_code=404, detail="Notebook not found.")
-        return updated
+
+    docs_url = await anyio.to_thread.run_sync(build_mkdocs_site, updated)
+    with get_conn() as conn:
+        conn.execute("UPDATE notebooks SET docs_url = ? WHERE id = ?", (docs_url, notebook_id))
+        return serialize_notebook(conn, notebook_id)  # type: ignore[return-value]
 
 
 @app.post("/api/notebooks/{notebook_id}/units")
@@ -285,28 +318,40 @@ def api_delete_topic(topic_id: int) -> dict[str, Any]:
 @app.put("/api/topics/{topic_id}/notes")
 def api_save_topic_notes(topic_id: int, payload: NotesSavePayload) -> dict[str, Any]:
     with get_conn() as conn:
-        row = conn.execute("SELECT id FROM topics WHERE id = ?", (topic_id,)).fetchone()
+        row = conn.execute(
+            """
+            SELECT t.id, u.notebook_id
+            FROM topics t JOIN units u ON t.unit_id = u.id
+            WHERE t.id = ?
+            """,
+            (topic_id,),
+        ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Topic not found.")
         conn.execute(
             "UPDATE topics SET markdown_notes = ?, updated_at = datetime('now') WHERE id = ?",
             (payload.markdown_notes, topic_id),
         )
-        updated = conn.execute("SELECT * FROM topics WHERE id = ?", (topic_id,)).fetchone()
-        return dict(updated)  # type: ignore[arg-type]
+        nb = serialize_notebook(conn, row["notebook_id"])
+        assert nb is not None
+
+    docs_url = build_mkdocs_site(nb)
+    with get_conn() as conn:
+        conn.execute("UPDATE notebooks SET docs_url = ? WHERE id = ?", (docs_url, nb["id"]))
+        return serialize_notebook(conn, nb["id"])  # type: ignore[return-value]
 
 
-@app.post("/api/topics/{topic_id}/stream")
-async def api_stream_topic_notes(
+@app.post("/api/topics/{topic_id}/generate")
+async def api_generate_single_topic(
     topic_id: int,
-    mode: str = Query(default="easy"),
     model: str | None = Query(default=None),
-) -> StreamingResponse:
+) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute(
             """
             SELECT t.id, t.title AS topic_title, u.title AS unit_title,
-                   n.subject AS subject_title, n.name AS notebook_name
+                   n.id AS notebook_id, n.subject AS subject_title, n.name AS notebook_name,
+                   n.semester AS semester
             FROM topics t
             JOIN units u ON t.unit_id = u.id
             JOIN notebooks n ON u.notebook_id = n.id
@@ -317,70 +362,90 @@ async def api_stream_topic_notes(
         if row is None:
             raise HTTPException(status_code=404, detail="Topic not found.")
 
-        subject = row["subject_title"] or row["notebook_name"]
-        unit_title = row["unit_title"]
-        topic_title = row["topic_title"]
-
-    async def event_stream():
-        chunks: list[str] = []
-        used_model = model or "gemma3:4b"
-        async for evt in stream_topic_notes(
-            subject=subject,
-            unit_title=unit_title,
-            topic_title=topic_title,
-            mode=mode,
+    try:
+        res = await generate_topic_notes(
+            subject=row["subject_title"] or row["notebook_name"],
+            unit_title=row["unit_title"],
+            topic_title=row["topic_title"],
+            semester=row["semester"],
             model_override=model,
-        ):
-            if evt["type"] == "token":
-                chunks.append(evt["text"])
-                used_model = evt.get("model", used_model)
-            yield f"data: {json.dumps(evt)}\n\n"
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=503,
+            detail=f"Ollama generation failed ({exc}). Make sure Ollama is running locally.",
+        ) from exc
 
-        full_markdown = "".join(chunks).strip()
-        if full_markdown:
-            with get_conn() as conn:
-                conn.execute(
-                    "UPDATE topics SET markdown_notes = ?, model_used = ?, updated_at = datetime('now') WHERE id = ?",
-                    (full_markdown, used_model, topic_id),
-                )
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE topics SET markdown_notes = ?, model_used = ?, updated_at = datetime('now') WHERE id = ?",
+            (res["markdown"], res["model"], topic_id),
+        )
+        nb = serialize_notebook(conn, row["notebook_id"])
+        assert nb is not None
 
-        yield f"data: {json.dumps({'type': 'done', 'model': used_model, 'markdown': full_markdown})}\n\n"
-
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    docs_url = build_mkdocs_site(nb)
+    with get_conn() as conn:
+        conn.execute("UPDATE notebooks SET docs_url = ? WHERE id = ?", (docs_url, nb["id"]))
+        return serialize_notebook(conn, nb["id"])  # type: ignore[return-value]
 
 
-@app.get("/api/notebooks/{notebook_id}/export/mkdocs")
-def api_export_mkdocs(notebook_id: int) -> dict[str, Any]:
+@app.post("/api/notebooks/{notebook_id}/build-docs")
+async def api_build_notebook_docs(
+    notebook_id: int,
+    unit_id: int | None = Query(default=None),
+    force: bool = Query(default=False),
+    model: str | None = Query(default=None),
+) -> dict[str, Any]:
     with get_conn() as conn:
         nb = serialize_notebook(conn, notebook_id)
         if nb is None:
             raise HTTPException(status_code=404, detail="Notebook not found.")
 
-    files: dict[str, str] = {}
-    yml_lines = [
-        f"site_name: {nb['name']}",
-        "theme:",
-        "  name: material",
-        "markdown_extensions:",
-        "  - pymdownx.superfences:",
-        "      custom_fences:",
-        "        - name: mermaid",
-        "          class: mermaid",
-        "nav:",
-    ]
-
+    pending: list[tuple[int, str, str]] = []
     for unit in nb["units"]:
-        u_slug = _slugify(unit["title"])
-        yml_lines.append(f"  - {unit['title']}:")
+        if unit_id is not None and unit["id"] != unit_id:
+            continue
         for topic in unit["topics"]:
-            t_slug = _slugify(topic["title"])
-            rel = f"{u_slug}/{t_slug}.md"
-            body = topic["markdown_notes"].strip() or f"_Notes not generated yet._"
-            files[rel] = f"# {topic['title']}\n\n{body}\n"
-            yml_lines.append(f"      - {topic['title']}: {rel}")
+            if force or not (topic.get("markdown_notes") or "").strip():
+                pending.append((topic["id"], unit["title"], topic["title"]))
 
-    return {"mkdocs_yml": "\n".join(yml_lines) + "\n", "files": files}
+    total = len(pending)
+    logger.info(
+        "[BUILD-DOCS] Notebook #%s: generating %d topic(s) and compiling MkDocs site...",
+        notebook_id,
+        total,
+    )
+
+    for idx, (t_id, unit_title, topic_title) in enumerate(pending, start=1):
+        logger.info("[BUILD-DOCS] Topic %d/%d: %s", idx, total, topic_title)
+        try:
+            res = await generate_topic_notes(
+                subject=nb["subject"] or nb["name"],
+                unit_title=unit_title,
+                topic_title=topic_title,
+                semester=nb["semester"],
+                model_override=model,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=503,
+                detail=f"Ollama failed on '{topic_title}': {exc}. Ensure Ollama is running.",
+            ) from exc
+
+        with get_conn() as conn:
+            conn.execute(
+                "UPDATE topics SET markdown_notes = ?, model_used = ?, updated_at = datetime('now') WHERE id = ?",
+                (res["markdown"], res["model"], t_id),
+            )
+
+    with get_conn() as conn:
+        refreshed = serialize_notebook(conn, notebook_id)
+        assert refreshed is not None
+
+    docs_url = await anyio.to_thread.run_sync(build_mkdocs_site, refreshed)
+    with get_conn() as conn:
+        conn.execute("UPDATE notebooks SET docs_url = ? WHERE id = ?", (docs_url, notebook_id))
+        final_nb = serialize_notebook(conn, notebook_id)
+        assert final_nb is not None
+        return final_nb
