@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 export default function NotebookBuilder({
   notebook,
   ollamaInfo,
+  provider,
+  onSelectProvider,
   selectedModel,
   onSelectModel,
   buildingDocs,
@@ -11,20 +13,26 @@ export default function NotebookBuilder({
   onBackHome,
   onBuildDocs,
   onGenerateSingleTopic,
+  onUploadMaterial,
+  onDeleteMaterial,
   onAddUnit,
   onAddTopic,
   onRenameTopic,
   onDeleteTopic,
 }) {
+  const refFileInput = useRef(null)
+  const studentFileInput = useRef(null)
   const [unitDraft, setUnitDraft] = useState('')
   const [topicDrafts, setTopicDrafts] = useState({})
   const [renamingId, setRenamingId] = useState(null)
   const [renameDraft, setRenameDraft] = useState('')
+  const [debugTopicId, setDebugTopicId] = useState(null)
   const [fullScreenOpen, setFullScreenOpen] = useState(false)
 
   const totalTopics = notebook.stats?.topics || 0
   const generatedTopics = notebook.stats?.generated_topics || 0
   const docsReady = Boolean(notebook.docs_url)
+  const materials = (notebook.materials || []).filter((m) => m.doc_type !== 'syllabus')
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900">
@@ -91,11 +99,19 @@ export default function NotebookBuilder({
             <div className="flex items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-semibold text-stone-700">
               <span
                 className={`h-2 w-2 rounded-full ${
-                  ollamaInfo.reachable ? 'bg-emerald-500' : 'bg-amber-500'
+                  provider === 'groq' || ollamaInfo.reachable ? 'bg-emerald-500' : 'bg-amber-500'
                 }`}
               />
-              <span className="text-stone-500">Model:</span>
-              {ollamaInfo.models?.length > 0 ? (
+              <select
+                value={provider}
+                onChange={(e) => onSelectProvider(e.target.value)}
+                className="bg-transparent text-xs font-bold text-stone-700 focus:outline-none"
+              >
+                <option value="ollama">Ollama</option>
+                <option value="groq">Groq</option>
+              </select>
+              <span className="text-stone-300">|</span>
+              {provider === 'ollama' && ollamaInfo.models?.length > 0 ? (
                 <select
                   value={selectedModel}
                   onChange={(e) => onSelectModel(e.target.value)}
@@ -108,7 +124,9 @@ export default function NotebookBuilder({
                   ))}
                 </select>
               ) : (
-                <span className="font-mono text-indigo-700">{selectedModel}</span>
+                <span className="font-mono text-indigo-700">
+                  {provider === 'groq' ? 'llama-3.3-70b-versatile' : selectedModel}
+                </span>
               )}
             </div>
 
@@ -140,6 +158,11 @@ export default function NotebookBuilder({
                 <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-indigo-700">
                   {notebook.source_type || 'SYLLABUS'} • {notebook.source_filename || 'Uploaded'}
                 </span>
+                {notebook.course_info && (
+                  <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-stone-700">
+                    {notebook.course_info}
+                  </span>
+                )}
                 <span className="text-stone-500">
                   {notebook.stats?.units || 0} Units • {totalTopics} Topics ({generatedTopics}/{totalTopics} notes ready)
                 </span>
@@ -147,12 +170,12 @@ export default function NotebookBuilder({
               <h2 className="mt-2 text-2xl font-bold text-stone-900">
                 {docsReady
                   ? 'MkDocs Material Site Ready'
-                  : 'Review Topics & Generate MkDocs Notes'}
+                  : 'Review Topics & Generate Enhanced Notes'}
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-stone-600">
-                Generate one topic at a time, one unit, or all topics using{' '}
-                <code>{selectedModel}</code>. Your MkDocs site compiles in-process in under a
-                second with an amber/orange Material theme.
+                Each topic runs through the adaptive planner, RAG-Titan retrieval, visual
+                engine (Mermaid/SVG), and educational quality evaluator before compiling
+                MkDocs Material.
               </p>
             </div>
 
@@ -164,7 +187,7 @@ export default function NotebookBuilder({
                 className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
               >
                 {buildingDocs
-                  ? `Generating with ${selectedModel}...`
+                  ? `Enhancing (${provider})...`
                   : 'Generate All Missing Notes'}
               </button>
 
@@ -181,6 +204,88 @@ export default function NotebookBuilder({
             </div>
           </div>
 
+          {/* Optional Reference PDF & Student Notes Upload for RAG-Titan */}
+          <div className="mt-5 rounded-xl border border-stone-200 bg-stone-50/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-stone-800">
+                  Course Materials (RAG-Titan Grounding &amp; Student Notes Enhancement)
+                </p>
+                <p className="text-[11px] text-stone-500">
+                  Attach reference PDFs or your existing notes to preserve your original
+                  content, fill gaps, and verify accuracy.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={refFileInput}
+                  type="file"
+                  accept=".pdf,.docx,.txt,.png,.jpg,.jpeg"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) onUploadMaterial(f, 'reference')
+                    e.target.value = ''
+                  }}
+                  className="hidden"
+                />
+                <input
+                  ref={studentFileInput}
+                  type="file"
+                  accept=".pdf,.docx,.txt,.png,.jpg,.jpeg"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) onUploadMaterial(f, 'student_notes')
+                    e.target.value = ''
+                  }}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => refFileInput.current?.click()}
+                  className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                >
+                  + Reference PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => studentFileInput.current?.click()}
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                >
+                  + Existing Student Notes
+                </button>
+              </div>
+            </div>
+
+            {materials.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {materials.map((mat) => (
+                  <span
+                    key={mat.id}
+                    className="inline-flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700"
+                  >
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                        mat.doc_type === 'student_notes'
+                          ? 'bg-indigo-100 text-indigo-800'
+                          : 'bg-stone-100 text-stone-700'
+                      }`}
+                    >
+                      {mat.doc_type === 'student_notes' ? 'Student Notes' : 'Reference'}
+                    </span>
+                    <span>{mat.filename}</span>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMaterial(mat.id)}
+                      className="text-rose-500 hover:text-rose-700"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           {docsReady && (
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3">
               <div className="flex items-center gap-3">
@@ -189,7 +294,7 @@ export default function NotebookBuilder({
                 </span>
                 <div>
                   <p className="text-xs font-bold text-stone-900">
-                    MkDocs Documentation Link (Amber / Orange Material Theme)
+                    MkDocs Documentation Link (Mermaid + MathJax + Amber Material Theme)
                   </p>
                   <a
                     href={notebook.docs_url}
@@ -297,95 +402,166 @@ export default function NotebookBuilder({
                 </div>
               </div>
 
-              <ul className="mt-4 space-y-2">
+              <ul className="mt-4 space-y-2.5">
                 {unit.topics.map((topic) => {
                   const hasNotes = Boolean(topic.markdown_notes?.trim())
                   const isBusy = busyTopicId === topic.id
+                  const evalObj = topic.evaluation || {}
+                  const planObj = topic.plan || {}
+                  const showDebug = debugTopicId === topic.id
 
                   return (
                     <li
                       key={topic.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50/70 px-4 py-2.5"
+                      className="rounded-xl border border-stone-200 bg-stone-50/70 px-4 py-3"
                     >
-                      {renamingId === topic.id ? (
-                        <div className="flex flex-1 items-center gap-2">
-                          <input
-                            type="text"
-                            value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            className="w-full rounded-lg border border-indigo-400 bg-white px-2.5 py-1 text-xs text-stone-900 focus:outline-none"
-                          />
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        {renamingId === topic.id ? (
+                          <div className="flex flex-1 items-center gap-2">
+                            <input
+                              type="text"
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              className="w-full rounded-lg border border-indigo-400 bg-white px-2.5 py-1 text-xs text-stone-900 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = renameDraft.trim()
+                                setRenamingId(null)
+                                if (next) onRenameTopic(topic.id, next)
+                              }}
+                              className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`h-2 w-2 shrink-0 rounded-full ${
+                                  hasNotes ? 'bg-emerald-500' : 'bg-stone-300'
+                                }`}
+                              />
+                              <span className="text-sm font-semibold text-stone-900">
+                                {topic.title}
+                              </span>
+                              {planObj.category && (
+                                <span className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-indigo-700">
+                                  {planObj.category}
+                                </span>
+                              )}
+                              {typeof evalObj.overall_score === 'number' && (
+                                <span
+                                  className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                                    evalObj.passed
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  Score {evalObj.overall_score}/10
+                                </span>
+                              )}
+                            </div>
+
+                            {topic.subtopics?.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap gap-1.5 pl-4">
+                                {topic.subtopics.map((sub) => (
+                                  <span
+                                    key={sub}
+                                    className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-[11px] text-stone-600"
+                                  >
+                                    {sub}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          {(planObj.sections || evalObj.overall_score !== undefined) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDebugTopicId(showDebug ? null : topic.id)
+                              }
+                              className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-600 hover:bg-stone-100"
+                            >
+                              {showDebug ? 'Hide Debug' : 'Plan & Eval'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isBusy || buildingDocs}
+                            onClick={() => onGenerateSingleTopic(topic.id)}
+                            className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40"
+                          >
+                            {isBusy ? 'Enhancing...' : hasNotes ? 'Regenerate' : 'Generate'}
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
-                              const next = renameDraft.trim()
-                              setRenamingId(null)
-                              if (next) onRenameTopic(topic.id, next)
+                              setRenamingId(topic.id)
+                              setRenameDraft(topic.title)
                             }}
-                            className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white"
+                            className="text-xs font-medium text-stone-500 hover:text-stone-900"
                           >
-                            Save
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteTopic(topic.id)}
+                            className="text-xs font-medium text-rose-600 hover:text-rose-700"
+                          >
+                            Delete
                           </button>
                         </div>
-                      ) : (
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <span
-                              className={`h-2 w-2 shrink-0 rounded-full ${
-                                hasNotes ? 'bg-emerald-500' : 'bg-stone-300'
-                              }`}
-                            />
-                            <span className="text-sm font-semibold text-stone-900">
-                              {topic.title}
-                            </span>
-                            {hasNotes && (
-                              <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                                Docs Ready
-                              </span>
+                      </div>
+
+                      {showDebug && (
+                        <div className="mt-3 grid gap-3 rounded-xl border border-stone-200 bg-white p-4 text-xs sm:grid-cols-2">
+                          <div>
+                            <p className="font-bold text-stone-800">
+                              Adaptive Plan ({planObj.category || 'conceptual'})
+                            </p>
+                            {planObj.reasoning && (
+                              <p className="mt-1 text-[11px] text-stone-500">
+                                {planObj.reasoning}
+                              </p>
+                            )}
+                            <ol className="mt-2 list-decimal space-y-1 pl-4 text-[11px] text-stone-700">
+                              {(planObj.sections || []).map((sec, idx) => (
+                                <li key={idx}>{sec.heading}</li>
+                              ))}
+                            </ol>
+                          </div>
+                          <div>
+                            <p className="font-bold text-stone-800">
+                              Quality Evaluation ({evalObj.passed ? 'Passed' : 'Needs Attention'})
+                            </p>
+                            <div className="mt-2 grid grid-cols-2 gap-1.5 text-[11px] text-stone-700">
+                              <span>Coverage: {evalObj.syllabus_coverage_score}/10</span>
+                              <span>Depth: {evalObj.depth_score}/10</span>
+                              <span>Accuracy: {evalObj.technical_correctness_score}/10</span>
+                              <span>Continuity: {evalObj.continuity_score}/10</span>
+                              <span>Examples: {evalObj.example_relevance_score}/10</span>
+                              <span>Diagram: {evalObj.diagram_valid ? 'Valid' : 'Invalid'}</span>
+                            </div>
+                            {evalObj.missing_topics?.length > 0 && (
+                              <p className="mt-2 text-[11px] text-rose-700">
+                                Missing: {evalObj.missing_topics.join(', ')}
+                              </p>
+                            )}
+                            {evalObj.critical_errors?.length > 0 && (
+                              <p className="mt-1 text-[11px] text-rose-700">
+                                Errors: {evalObj.critical_errors.join('; ')}
+                              </p>
                             )}
                           </div>
-                          {topic.subtopics?.length > 0 && (
-                            <div className="mt-1.5 flex flex-wrap gap-1.5 pl-4">
-                              {topic.subtopics.map((sub) => (
-                                <span
-                                  key={sub}
-                                  className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-[11px] text-stone-600"
-                                >
-                                  {sub}
-                                </span>
-                              ))}
-                            </div>
-                          )}
                         </div>
                       )}
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={isBusy || buildingDocs}
-                          onClick={() => onGenerateSingleTopic(topic.id)}
-                          className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40"
-                        >
-                          {isBusy ? 'Generating...' : hasNotes ? 'Regenerate' : 'Generate'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRenamingId(topic.id)
-                            setRenameDraft(topic.title)
-                          }}
-                          className="text-xs font-medium text-stone-500 hover:text-stone-900"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteTopic(topic.id)}
-                          className="text-xs font-medium text-rose-600 hover:text-rose-700"
-                        >
-                          Delete
-                        </button>
-                      </div>
                     </li>
                   )
                 })}

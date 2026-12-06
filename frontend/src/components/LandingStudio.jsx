@@ -6,6 +6,8 @@ const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.
 export default function LandingStudio({
   notebooks,
   ollamaInfo,
+  provider,
+  onSelectProvider,
   selectedModel,
   onSelectModel,
   busy,
@@ -18,6 +20,7 @@ export default function LandingStudio({
 }) {
   const fileRef = useRef(null)
   const [semester, setSemester] = useState('Sem 5')
+  const [courseInfo, setCourseInfo] = useState('AKTU B.Tech')
   const [subjectName, setSubjectName] = useState('Database Management System')
   const [selectedFile, setSelectedFile] = useState(null)
   const [previewUrl, setPreviewUrl] = useState('')
@@ -76,6 +79,7 @@ export default function LandingStudio({
     setLocalError('')
     onCreateAndUpload({
       semester,
+      courseInfo: courseInfo.trim(),
       subject: subjectName.trim(),
       file: selectedFile,
     })
@@ -111,14 +115,22 @@ export default function LandingStudio({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700">
+          <div className="flex flex-wrap items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700">
             <span
               className={`h-2 w-2 rounded-full ${
-                ollamaInfo.reachable ? 'bg-emerald-500' : 'bg-amber-500'
+                provider === 'groq' || ollamaInfo.reachable ? 'bg-emerald-500' : 'bg-amber-500'
               }`}
             />
-            <span className="text-stone-500">Ollama:</span>
-            {ollamaInfo.models?.length > 0 ? (
+            <select
+              value={provider}
+              onChange={(e) => onSelectProvider(e.target.value)}
+              className="bg-transparent text-xs font-bold text-stone-700 focus:outline-none"
+            >
+              <option value="ollama">Ollama</option>
+              <option value="groq">Groq</option>
+            </select>
+            <span className="text-stone-300">|</span>
+            {provider === 'ollama' && ollamaInfo.models?.length > 0 ? (
               <select
                 value={selectedModel}
                 onChange={(e) => onSelectModel(e.target.value)}
@@ -131,7 +143,9 @@ export default function LandingStudio({
                 ))}
               </select>
             ) : (
-              <span className="font-mono text-indigo-700">{selectedModel}</span>
+              <span className="font-mono text-indigo-700">
+                {provider === 'groq' ? 'llama-3.3-70b-versatile' : selectedModel}
+              </span>
             )}
           </div>
         </div>
@@ -197,6 +211,23 @@ export default function LandingStudio({
             </div>
 
             <div className="mt-5">
+              <label
+                htmlFor="course-input"
+                className="block text-xs font-semibold uppercase tracking-wider text-stone-500"
+              >
+                University / Course (Optional)
+              </label>
+              <input
+                id="course-input"
+                type="text"
+                value={courseInfo}
+                onChange={(e) => setCourseInfo(e.target.value)}
+                placeholder="e.g., AKTU B.Tech"
+                className="mt-2 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
+              />
+            </div>
+
+            <div className="mt-4">
               <label
                 htmlFor="subject-input"
                 className="block text-xs font-semibold uppercase tracking-wider text-stone-500"
@@ -279,7 +310,7 @@ export default function LandingStudio({
                   <img
                     src={previewUrl}
                     alt="Syllabus screenshot preview"
-                    className="mx-auto mb-3 max-h-40 rounded-xl border border-stone-200 object-contain shadow-2xs"
+                    className="mx-auto mb-3 max-h-80 w-full max-w-lg rounded-xl border border-stone-200 bg-white object-contain shadow-xs"
                   />
                 ) : (
                   <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
@@ -339,6 +370,7 @@ export default function LandingStudio({
                     onClick={() =>
                       onCreateManual({
                         semester,
+                        courseInfo: courseInfo.trim(),
                         subject: subjectName.trim() || 'My Subject',
                         rawText: manualText,
                       })
@@ -359,6 +391,7 @@ export default function LandingStudio({
                   onClick={() =>
                     onCreateSample({
                       semester,
+                      courseInfo: courseInfo.trim(),
                       subject: subjectName.trim() || 'Database Management System',
                     })
                   }

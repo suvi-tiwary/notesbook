@@ -38,6 +38,14 @@ def clean_markdown_output(text: str, topic_title: str = "") -> str:
         if cleaned.endswith("\n```") and cleaned.count("```") % 2 == 1:
             cleaned = cleaned[:-4].rstrip()
 
+    # Drop accidental echoed prompt instruction lines (e.g., "Goal: ... | Must cover: ...")
+    cleaned = re.sub(
+        r"^(?:Goal|Focus):[^\n]*(?:\|\s*Must cover:[^\n]*)?\n+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+
     # Drop duplicated top-level `# Topic Title` if model added it
     if topic_title:
         cleaned = re.sub(

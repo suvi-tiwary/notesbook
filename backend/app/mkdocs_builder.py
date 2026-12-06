@@ -108,6 +108,94 @@ EXTRA_CSS = """/* Warm Yellow / Amber / Orange MkDocs Material Theme */
   border-left: 2px solid #ea580c !important;
   color: #c2410c !important;
 }
+
+.notebook-svg-diagram {
+  margin: 1.4rem 0;
+  padding: 1.25rem;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  background: rgba(15, 23, 42, 0.55);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.notebook-svg-diagram svg {
+  max-width: 100%;
+  height: auto !important;
+  display: block;
+  margin: 0 auto;
+}
+
+.mermaid {
+  margin: 1.4rem 0;
+  padding: 1.25rem;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  background: rgba(15, 23, 42, 0.55);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.mermaid svg {
+  max-width: 100%;
+  min-width: 340px;
+  height: auto !important;
+  display: block;
+  margin: 0 auto;
+}
+
+.md-typeset img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+@media screen and (max-width: 640px) {
+  .mermaid svg {
+    min-width: 0;
+  }
+}
+"""
+
+EXTRA_JS = """window.MathJax = {
+  tex: {
+    inlineMath: [["\\\\(", "\\\\)"], ["$", "$"]],
+    displayMath: [["\\\\[", "\\\\]"], ["$$", "$$"]],
+    processEscapes: true,
+    processEnvironments: true
+  },
+  options: {
+    ignoreHtmlClass: ".*|",
+    processHtmlClass: "arithmatex"
+  }
+};
+
+document$.subscribe(function () {
+  if (typeof mermaid !== "undefined") {
+    var scheme = document.body.getAttribute("data-md-color-scheme");
+    var mermaidTheme = scheme === "default" ? "default" : "dark";
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: mermaidTheme,
+      securityLevel: "loose",
+      flowchart: {
+        useMaxWidth: true,
+        htmlLabels: true,
+        curve: "basis",
+        nodeSpacing: 44,
+        rankSpacing: 52,
+        padding: 16
+      },
+      themeVariables: {
+        fontSize: "15px"
+      }
+    });
+    mermaid.run({ querySelector: ".mermaid" });
+  }
+  if (typeof MathJax !== "undefined" && MathJax.typesetPromise) {
+    MathJax.typesetPromise();
+  }
+});
 """
 
 
@@ -131,6 +219,7 @@ def build_mkdocs_site(notebook: dict[str, Any]) -> str:
     project_dir = WORK_DIR / str(nb_id)
     docs_dir = project_dir / "docs"
     styles_dir = docs_dir / "assets" / "stylesheets"
+    js_dir = docs_dir / "assets" / "javascripts"
     site_out_dir = SITES_DIR / str(nb_id)
 
     if project_dir.exists():
@@ -139,9 +228,11 @@ def build_mkdocs_site(notebook: dict[str, Any]) -> str:
         shutil.rmtree(site_out_dir)
 
     styles_dir.mkdir(parents=True, exist_ok=True)
+    js_dir.mkdir(parents=True, exist_ok=True)
     site_out_dir.mkdir(parents=True, exist_ok=True)
 
     (styles_dir / "extra.css").write_text(EXTRA_CSS, encoding="utf-8")
+    (js_dir / "enhancements.js").write_text(EXTRA_JS, encoding="utf-8")
 
     subject = notebook.get("subject") or notebook.get("name") or "Study Notes"
     semester = notebook.get("semester") or "Semester"
@@ -249,12 +340,22 @@ def build_mkdocs_site(notebook: dict[str, Any]) -> str:
             "        name: Switch to dark mode",
             "extra_css:",
             "  - assets/stylesheets/extra.css",
+            "extra_javascript:",
+            "  - https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js",
+            "  - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js",
+            "  - assets/javascripts/enhancements.js",
             "markdown_extensions:",
             "  - admonition",
             "  - attr_list",
             "  - md_in_html",
+            "  - pymdownx.arithmatex:",
+            "      generic: true",
             "  - pymdownx.details",
-            "  - pymdownx.superfences",
+            "  - pymdownx.superfences:",
+            "      custom_fences:",
+            "        - name: mermaid",
+            "          class: mermaid",
+            "          format: !!python/name:pymdownx.superfences.fence_div_format",
             "  - pymdownx.highlight:",
             "      anchor_linenums: true",
             "  - tables",

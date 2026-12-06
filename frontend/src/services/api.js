@@ -19,6 +19,15 @@ export const api = {
   health: (model) =>
     request(model ? `/health?model=${encodeURIComponent(model)}` : '/health'),
 
+  getLlmSettings: () => request('/settings/llm'),
+
+  updateLlmSettings: (payload) =>
+    request('/settings/llm', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
   listNotebooks: () => request('/notebooks'),
 
   createNotebook: (payload) =>
@@ -28,17 +37,21 @@ export const api = {
       body: JSON.stringify({
         name: payload.name,
         semester: payload.semester || 'Sem 5',
+        course_info: payload.course_info || '',
         subject: payload.subject || payload.name,
       }),
     }),
 
   deleteNotebook: (id) => request(`/notebooks/${id}`, { method: 'DELETE' }),
 
-  uploadSyllabus: (notebookId, file, model) => {
+  uploadSyllabus: (notebookId, file, { provider, model } = {}) => {
     const form = new FormData()
     form.append('file', file)
-    const q = model ? `?model=${encodeURIComponent(model)}` : ''
-    return request(`/notebooks/${notebookId}/syllabus/upload${q}`, {
+    const params = new URLSearchParams()
+    if (provider) params.set('provider', provider)
+    if (model) params.set('model', model)
+    const q = params.toString()
+    return request(`/notebooks/${notebookId}/syllabus/upload${q ? `?${q}` : ''}`, {
       method: 'POST',
       body: form,
     })
@@ -53,6 +66,18 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+
+  uploadMaterial: (notebookId, file, docType = 'reference') => {
+    const form = new FormData()
+    form.append('file', file)
+    return request(
+      `/notebooks/${notebookId}/materials/upload?doc_type=${encodeURIComponent(docType)}`,
+      { method: 'POST', body: form },
+    )
+  },
+
+  deleteMaterial: (notebookId, materialId) =>
+    request(`/notebooks/${notebookId}/materials/${materialId}`, { method: 'DELETE' }),
 
   addUnit: (notebookId, title) =>
     request(`/notebooks/${notebookId}/units`, {
@@ -77,22 +102,21 @@ export const api = {
 
   deleteTopic: (topicId) => request(`/topics/${topicId}`, { method: 'DELETE' }),
 
-  saveTopicNotes: (topicId, markdown_notes) =>
-    request(`/topics/${topicId}/notes`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ markdown_notes }),
-    }),
-
-  generateTopic: (topicId, model) => {
-    const q = model ? `?model=${encodeURIComponent(model)}` : ''
-    return request(`/topics/${topicId}/generate${q}`, { method: 'POST' })
+  generateTopic: (topicId, { provider, model } = {}) => {
+    const params = new URLSearchParams()
+    if (provider) params.set('provider', provider)
+    if (model) params.set('model', model)
+    const q = params.toString()
+    return request(`/topics/${topicId}/generate${q ? `?${q}` : ''}`, {
+      method: 'POST',
+    })
   },
 
-  buildDocs: (notebookId, { unitId = null, force = false, model } = {}) => {
+  buildDocs: (notebookId, { unitId = null, force = false, provider, model } = {}) => {
     const params = new URLSearchParams()
     if (unitId !== null) params.set('unit_id', String(unitId))
     if (force) params.set('force', 'true')
+    if (provider) params.set('provider', provider)
     if (model) params.set('model', model)
     const q = params.toString()
     return request(`/notebooks/${notebookId}/build-docs${q ? `?${q}` : ''}`, {

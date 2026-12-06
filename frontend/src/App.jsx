@@ -7,6 +7,7 @@ export default function App() {
   const [view, setView] = useState('home')
   const [notebooks, setNotebooks] = useState([])
   const [activeNotebookId, setActiveNotebookId] = useState(null)
+  const [provider, setProvider] = useState('ollama')
   const [ollamaInfo, setOllamaInfo] = useState({
     reachable: false,
     model: 'gemma3:4b',
@@ -24,6 +25,9 @@ export default function App() {
       try {
         const [healthRes, list] = await Promise.all([api.health(), api.listNotebooks()])
         if (!active) return
+        if (healthRes?.active_provider) {
+          setProvider(healthRes.active_provider)
+        }
         if (healthRes?.ollama) {
           setOllamaInfo(healthRes.ollama)
           if (healthRes.ollama.model) setSelectedModel(healthRes.ollama.model)
@@ -51,12 +55,20 @@ export default function App() {
     setActiveNotebookId(updated.id)
   }
 
-  async function handleCreateAndUpload({ semester, subject, file }) {
+  async function handleCreateAndUpload({ semester, courseInfo, subject, file }) {
     setBusy(true)
     setError('')
     try {
-      const created = await api.createNotebook({ name: subject, semester, subject })
-      const updated = await api.uploadSyllabus(created.id, file, selectedModel)
+      const created = await api.createNotebook({
+        name: subject,
+        semester,
+        course_info: courseInfo,
+        subject,
+      })
+      const updated = await api.uploadSyllabus(created.id, file, {
+        provider,
+        model: provider === 'ollama' ? selectedModel : undefined,
+      })
       syncNotebook(updated)
       setView('builder')
     } catch (err) {
@@ -66,11 +78,16 @@ export default function App() {
     }
   }
 
-  async function handleCreateSample({ semester, subject }) {
+  async function handleCreateSample({ semester, courseInfo, subject }) {
     setBusy(true)
     setError('')
     try {
-      const created = await api.createNotebook({ name: subject, semester, subject })
+      const created = await api.createNotebook({
+        name: subject,
+        semester,
+        course_info: courseInfo,
+        subject,
+      })
       const updated = await api.loadSampleSyllabus(created.id)
       syncNotebook(updated)
       setView('builder')
@@ -81,11 +98,16 @@ export default function App() {
     }
   }
 
-  async function handleCreateManual({ semester, subject, rawText }) {
+  async function handleCreateManual({ semester, courseInfo, subject, rawText }) {
     setBusy(true)
     setError('')
     try {
-      const created = await api.createNotebook({ name: subject, semester, subject })
+      const created = await api.createNotebook({
+        name: subject,
+        semester,
+        course_info: courseInfo,
+        subject,
+      })
       const updated = await api.manualSyllabus(created.id, { subject, raw_text: rawText })
       syncNotebook(updated)
       setView('builder')
@@ -114,7 +136,8 @@ export default function App() {
       const updated = await api.buildDocs(activeNotebook.id, {
         unitId,
         force,
-        model: selectedModel,
+        provider,
+        model: provider === 'ollama' ? selectedModel : undefined,
       })
       syncNotebook(updated)
     } catch (err) {
@@ -128,7 +151,10 @@ export default function App() {
     setBusyTopicId(topicId)
     setError('')
     try {
-      const updated = await api.generateTopic(topicId, selectedModel)
+      const updated = await api.generateTopic(topicId, {
+        provider,
+        model: provider === 'ollama' ? selectedModel : undefined,
+      })
       syncNotebook(updated)
     } catch (err) {
       setError(err.message || 'Failed to generate topic.')
@@ -137,11 +163,34 @@ export default function App() {
     }
   }
 
+  async function handleUploadMaterial(file, docType) {
+    if (!activeNotebook) return
+    setError('')
+    try {
+      const updated = await api.uploadMaterial(activeNotebook.id, file, docType)
+      syncNotebook(updated)
+    } catch (err) {
+      setError(err.message || 'Failed to upload material.')
+    }
+  }
+
+  async function handleDeleteMaterial(materialId) {
+    if (!activeNotebook) return
+    try {
+      const updated = await api.deleteMaterial(activeNotebook.id, materialId)
+      syncNotebook(updated)
+    } catch (err) {
+      setError(err.message || 'Failed to remove material.')
+    }
+  }
+
   if (view === 'builder' && activeNotebook) {
     return (
       <NotebookBuilder
         notebook={activeNotebook}
         ollamaInfo={ollamaInfo}
+        provider={provider}
+        onSelectProvider={setProvider}
         selectedModel={selectedModel}
         onSelectModel={setSelectedModel}
         buildingDocs={buildingDocs}
@@ -153,6 +202,8 @@ export default function App() {
         }}
         onBuildDocs={handleBuildDocs}
         onGenerateSingleTopic={handleGenerateSingleTopic}
+        onUploadMaterial={handleUploadMaterial}
+        onDeleteMaterial={handleDeleteMaterial}
         onAddUnit={async (title) => {
           const updated = await api.addUnit(activeNotebook.id, title)
           syncNotebook(updated)
@@ -177,6 +228,8 @@ export default function App() {
     <LandingStudio
       notebooks={notebooks}
       ollamaInfo={ollamaInfo}
+      provider={provider}
+      onSelectProvider={setProvider}
       selectedModel={selectedModel}
       onSelectModel={setSelectedModel}
       busy={busy}
